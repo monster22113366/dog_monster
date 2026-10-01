@@ -2,16 +2,13 @@
  * 本文件属于 App 应用层，借助 mw_can 组织电调协议命令，并通过 Bsp CAN 获取反馈。
  * 对外实现电机初始化和周期状态机；由系统初始化代码及主循环调用。
  * 依赖 app_motor.h、mw_can 协议接口和 bsp_can_snapshot 硬件适配接口。
- * 调试方法：在调试器 Live Watch 中修改 g_app.enable、g_app.mode、g_app.target；g_app.mode 取 1~3。
+ * 调试方法：在调试器 Live Watch 中修改 g_app[i].enable、g_app[i].mode、g_app[i].target；g_app[i].mode 取 1~3。
  */
 #include "app_motor.h"
+#include "stm32h7xx_hal.h"
 #include <math.h>
 #include <string.h>
 
-#ifndef APP_PERIOD_MS
-/* 状态机最小调度间隔，单位毫秒。 */
-#define APP_PERIOD_MS 2u
-#endif
 #ifndef APP_RX_TIMEOUT_MS
 /* 多久没有收到新 CAN 帧就判为离线，单位毫秒。 */
 #define APP_RX_TIMEOUT_MS 200u
@@ -53,8 +50,20 @@ typedef struct {
     uint8_t bus;
     uint8_t node;
 } motor_t;
-/* 控制的电机所在 CAN 总线和节点号；扩展时增加电机，g_app 仍对应首个电机。 */
-static const motor_t motors[] = {{0u, 1u}};
+/* 控制的电机所在 CAN 总线和节点号；g_app[i] 与 s_ctx[i] 和 motors[i] 一一对应。 */
+static const motor_t motors[] =
+{
+    {0u, 1u},
+    {0u, 2u},
+    {0u, 3u},
+    {0u, 4u},
+    {1u,1u},
+    {1u,2u},
+    {1u,3u},
+    {1u,4u},
+};
+_Static_assert(sizeof(motors) / sizeof(motors[0]) == APP_MOTOR_NUM,
+               "motors must match APP_MOTOR_NUM");
 /* 下标由 mode_index 转换；每行依次是输入模式、目标下限和上限；目标单位依次为 Nm、turns/s、turns。 */
 static const struct {
     uint8_t input;
@@ -65,22 +74,24 @@ static const struct {
              {MW_INPUT_TRAP, -20.0f, 20.0f}};
 _Static_assert(sizeof(modes) / sizeof(modes[0]) == APP_MODE_POS - APP_MODE_TORQUE + 1,
                "modes must match app_mode_t");
-volatile app_state_t g_app; /* Live Watch 和上层读写的公开状态。 */
-/* s_last_tick：上一次实际执行状态机的时间，单位毫秒。 */
-/* s_last_rx：最近收到新反馈帧的时间，单位毫秒。 */
-/* s_last_fb：上一次发送反馈查询的时间，单位毫秒。 */
-/* s_last_idle：上一次发送停机指令的时间，单位毫秒。 */
-/* s_t0：当前闭环或模式切换等待阶段的起始时间，单位毫秒。 */
-/* s_rx_count：上一次观察到的协议层接收帧计数。 */
-static uint32_t s_last_tick, s_last_rx, s_last_fb, s_last_idle, s_t0, s_rx_count;
-/* s_first：是否还未执行过第一次 tick。 */
-/* s_need_rearm：必须先让 enable 回到 0，才能接受下一次 enable=1。 */
-/* s_fb_index：下一条轮询反馈查询命令在 cmd[] 中的索引。 */
-static uint8_t s_first, s_need_rearm, s_fb_index;
-static app_phase_t s_phase; /* 状态机内部阶段，结束时同步到 g_app.phase。 */
-static app_mode_t s_active_mode; /* 当前电调配置模式，结束时同步到 g_app.active_mode。 */
-static app_mode_t s_pending_mode; /* 模式切换期间等待配置的新模式。 */
-static app_fault_t s_fault; /* 状态机内部故障原因，结束时同步到 g_app.fault。 */
+volatile app_state_t g_app[APP_MOTOR_NUM]; /* Live Watch 和上层读写的公开状态。 */
+/* 电机状态机内部上下文；跨 tick 保持，只在本文件内可见。 */
+typedef struct {
+    uint32_t last_tick;     /* 上一次执行状态机的时间，单位毫秒。 */
+    uint32_t last_rx;       /* 最近收到新反馈帧的时间，单位毫秒。 */
+    uint32_t last_fb;       /* 上一次发送反馈查询的时间，单位毫秒。 */
+    uint32_t last_idle;     /* 上一次发送停机指令的时间，单位毫秒。 */
+    uint32_t t0;            /* 当前闭环或模式切换等待阶段的起始时间，单位毫秒。 */
+    uint32_t rx_count;      /* 上一次观察到的协议层接收帧计数。 */
+    uint8_t need_rearm;     /* 必须先让 enable 回到 0，才能接受下一次 enable=1。 */
+    uint8_t fb_index;       /* 下一条轮询反馈查询命令在 cmd[] 中的索引。 */
+    app_phase_t phase;      /* 内部阶段，结束时同步到对应 g_app[i].phase。 */
+    app_mode_t active_mode; /* 当前电调配置模式，结束时同步到对应 g_app[i].active_mode。 */
+    app_mode_t pending_mode;/* 模式切换期间等待配置的新模式。 */
+    app_fault_t fault;      /* 内部故障原因，结束时同步到对应 g_app[i].fault。 */
+} motor_ctx_t;
+/* 只由 app_motor_init 和 app_motor_tick 直接访问，其余函数通过参数取得。 */
+static motor_ctx_t s_ctx[APP_MOTOR_NUM];
 
 /* 判断应用模式值是否对应 modes 表中的一项，防止非法索引。 */
 static int valid_mode(app_mode_t mode) {
@@ -141,69 +152,65 @@ static void configure(uint8_t b, uint8_t n, app_mode_t mode) {
     mw_set_state(b, n, MW_STATE_CLOSED_LOOP);
 }
 /* keep_idle：在电调尚未空闲时按间隔重复请求空闲状态
- * 参数：b 为总线号，n 为节点号，now 为当前毫秒计时，state 为反馈状态
+ * 参数：c 为电机上下文，b 为总线号，n 为节点号，now 为当前毫秒计时，state 为反馈状态
  * 说明：IDLE 和 FAULT 阶段每个 tick 调用；state 不是 IDLE 时，每 APP_IDLE_RESEND_MS 重发一次停机指令，防止单帧丢失导致电机按最后一条指令继续转（速度模式会一直转）。
  */
-static void keep_idle(uint8_t b, uint8_t n, uint32_t now, uint8_t state) {
-    if (state != MW_STATE_IDLE && (uint32_t)(now - s_last_idle) >= APP_IDLE_RESEND_MS) {
+static void keep_idle(motor_ctx_t *c, uint8_t b, uint8_t n, uint32_t now, uint8_t state) {
+    if (state != MW_STATE_IDLE && (uint32_t)(now - c->last_idle) >= APP_IDLE_RESEND_MS) {
         mw_set_state(b, n, MW_STATE_IDLE);
-        s_last_idle = now;
+        c->last_idle = now;
     }
 }
 /* request_feedback：轮流查询编码器、电流和母线电压反馈
- * 参数：b 为总线号，n 为节点号，now 为当前毫秒计时
+ * 参数：c 为电机上下文，b 为总线号，n 为节点号，now 为当前毫秒计时
  * 说明：电调会主动发送心跳，但编码器、电流和电压需由请求触发；轮询可避免每周期集中发送全部查询。
  */
-static void request_feedback(uint8_t b, uint8_t n, uint32_t now) {
+static void request_feedback(motor_ctx_t *c, uint8_t b, uint8_t n, uint32_t now) {
     static const uint8_t cmd[] = {MW_CMD_ENCODER, MW_CMD_IQ, MW_CMD_BUS};
-    if ((uint32_t)(now - s_last_fb) >= APP_FB_PERIOD_MS) {
-        mw_request(b, n, cmd[s_fb_index]);
-        s_fb_index = (uint8_t)((s_fb_index + 1u) % 3u);
-        s_last_fb = now;
+    if ((uint32_t)(now - c->last_fb) >= APP_FB_PERIOD_MS) {
+        mw_request(b, n, cmd[c->fb_index]);
+        c->fb_index = (uint8_t)((c->fb_index + 1u) % 3u);
+        c->last_fb = now;
     }
 }
 /* enter_fault：锁存故障并请求电调空闲
- * 参数：fault 为故障原因，b 为总线号，n 为节点号
+ * 参数：c 为电机上下文，fault 为故障原因，b 为总线号，n 为节点号
  * 说明：故障后停止发送运动目标并要求 enable 先回零；回零后回到 IDLE，重新置位 enable 才会再次配置，成功进入 RUN 时清除故障。
  */
-static void enter_fault(app_fault_t fault, uint8_t b, uint8_t n) {
-    s_fault = fault;
+static void enter_fault(motor_ctx_t *c, app_fault_t fault, uint8_t b, uint8_t n) {
+    c->fault = fault;
     mw_set_state(b, n, MW_STATE_IDLE);
-    s_last_idle = s_last_tick;
-    s_need_rearm = 1u;
-    s_phase = APP_PH_FAULT;
+    c->last_idle = c->last_tick;
+    c->need_rearm = 1u;
+    c->phase = APP_PH_FAULT;
 }
 
 /* app_motor_init：清空公开状态并初始化状态机
  * 说明：系统启动时调用一次；使能需经历先为零再置一的重新使能过程。
  */
 void app_motor_init(void) {
-    memset((void *)&g_app, 0, sizeof(g_app));
-    /* 默认选力矩模式，这样上电后直接置 enable 不会因为 mode=0 报错。 */
-    g_app.mode = APP_MODE_TORQUE;
-    s_first = 1u;
-    s_need_rearm = 1u;
-    s_fb_index = 0u;
-    s_last_tick = 0u;
-    s_last_rx = 0u;
-    s_last_fb = 0u;
-    s_last_idle = 0u;
-    s_t0 = 0u;
-    s_rx_count = 0u;
-    s_phase = APP_PH_OFFLINE;
-    s_active_mode = APP_MODE_TORQUE;
-    s_pending_mode = APP_MODE_TORQUE;
-    s_fault = APP_FAULT_NONE;
+    memset((void *)g_app, 0, sizeof(g_app));
+    memset((void *)s_ctx, 0, sizeof(s_ctx));
+    for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
+        /* 默认选力矩模式，这样上电后直接置 enable 不会因为 mode=0 报错。 */
+        g_app[i].mode = APP_MODE_TORQUE;
+        s_ctx[i].need_rearm = 1u;
+        s_ctx[i].phase = APP_PH_OFFLINE;
+        s_ctx[i].active_mode = APP_MODE_TORQUE;
+        s_ctx[i].pending_mode = APP_MODE_TORQUE;
+        s_ctx[i].fault = APP_FAULT_NONE;
+    }
 }
 
-/* app_motor_tick：采集反馈并推进电机控制状态机
- * 参数：now 为单调毫秒计时，可自然回绕。
- * 说明：由主循环周期调用；负责通信超时、反馈查询、状态配置和目标发送。
+/* motor_step：推进单个电机的状态机
+ * 计时：由 app_motor_tick 传入同一拍的 HAL_GetTick 单调毫秒计时，可自然回绕。
+ * 参数：c 为电机内部上下文，a 为对应公开状态，mt 为电机总线和节点配置，now 为当前毫秒计时，cfg_slot 为本拍剩余配置名额。
+ * 说明：负责单个电机的通信超时、反馈查询、状态配置和目标发送。
  * 状态转移表：
    *   当前阶段          条件                                      下一阶段
    *   任意(非OFFLINE)   200ms 内没有新帧                           OFFLINE
    *   OFFLINE           近期收到帧                                IDLE（需要重新使能）
-   *   IDLE              enable 先为 0 再为 1，且 mode 允许         CONFIG → 同一拍进入 WAIT_CL
+   *   IDLE              enable 先为 0 再为 1，且 mode 允许，且本拍配置名额未被占用   CONFIG → 同一拍进入 WAIT_CL
    *   IDLE              同上但 mode 非法                            FAULT(BAD_MODE)
    *   WAIT_CL           心跳 state==8                              RUN
    *   WAIT_CL           enable=0                                   IDLE
@@ -214,145 +221,165 @@ void app_motor_init(void) {
    *   RUN               mode 改变且非法                            FAULT(BAD_MODE)
    *   RUN               mode 改变且允许                            SWITCH
    *   SWITCH            enable=0                                   IDLE
-   *   SWITCH            心跳 state==1                              CONFIG → 同一拍进入 WAIT_CL
+   *   SWITCH            心跳 state==1，且本拍配置名额未被占用     CONFIG → 同一拍进入 WAIT_CL
    *   SWITCH            超时                                       FAULT(SWITCH_TIMEOUT)
    *   FAULT             enable=0                                   IDLE
    *   FAULT             enable 非 0                                FAULT
    *   IDLE 和 FAULT 期间，只要电机没回到空闲，每 20ms 重发一次停机指令。
    *   这样可防止单帧丢失后电机继续执行最后一条指令，速度模式尤其会持续转动。
    */
-void app_motor_tick(uint32_t now) {
+static void motor_step(motor_ctx_t *c, volatile app_state_t *a, const motor_t *mt, uint32_t now,
+                       uint8_t *cfg_slot) {
+    uint8_t b = mt->bus, n = mt->node;
     mw_motor_t m;
     app_mode_t mode;
     uint8_t enable;
-    uint8_t b = motors[0].bus, n = motors[0].node;
-    /* 每 APP_PERIOD_MS 最多执行一次；用无符号减法，now 回绕后差值仍然正确。 */
-    if (!s_first && (uint32_t)(now - s_last_tick) < APP_PERIOD_MS)
-        return;
-    s_first = 0u;
-    s_last_tick = now;
+    c->last_tick = now;
     /* 每次调度只采样一次输入，避免一次状态推进中混用调试器刚改写的值。 */
-    mode = g_app.mode;
-    enable = g_app.enable;
+    mode = a->mode;
+    enable = a->enable;
     bsp_can_snapshot(b, n, &m);
-    memcpy((void *)&g_app.fb, &m, sizeof(m));
+    memcpy((void *)&a->fb, &m, sizeof(m));
     /* rx_count 变化就刷新最近收帧时间；rx_count 非零只说明曾经收到过帧，不代表现在在线。 */
-    if (m.rx_count != s_rx_count) {
-        s_rx_count = m.rx_count;
-        s_last_rx = now;
+    if (m.rx_count != c->rx_count) {
+        c->rx_count = m.rx_count;
+        c->last_rx = now;
     }
-    if (s_phase != APP_PH_OFFLINE && (uint32_t)(now - s_last_rx) > APP_RX_TIMEOUT_MS)
-        s_phase = APP_PH_OFFLINE;
-    if (s_phase == APP_PH_OFFLINE) {
-        if (m.rx_count != 0u && (uint32_t)(now - s_last_rx) <= APP_RX_TIMEOUT_MS) {
-            s_phase = APP_PH_IDLE;
-            s_need_rearm = 1u;
+    if (c->phase != APP_PH_OFFLINE && (uint32_t)(now - c->last_rx) > APP_RX_TIMEOUT_MS)
+        c->phase = APP_PH_OFFLINE;
+    if (c->phase == APP_PH_OFFLINE) {
+        if (m.rx_count != 0u && (uint32_t)(now - c->last_rx) <= APP_RX_TIMEOUT_MS) {
+            c->phase = APP_PH_IDLE;
+            c->need_rearm = 1u;
             /* 把上次重发时间往前拨一个周期，让刚进入 IDLE 时 keep_idle 立即发一次停机指令。 */
-            s_last_idle = now - APP_IDLE_RESEND_MS;
+            c->last_idle = now - APP_IDLE_RESEND_MS;
         } else {
-            /* 离线时什么都不发，直接跳到末尾同步 g_app。 */
+            /* 离线时什么都不发，直接跳到末尾同步对应 g_app[i]。 */
             goto finish;
         }
     }
-    request_feedback(b, n, now);
-    switch (s_phase) {
+    request_feedback(c, b, n, now);
+    switch (c->phase) {
     case APP_PH_IDLE:
         /* 保持电调空闲；必须先观察到 enable=0，才能接受新的 enable=1 请求。 */
-        keep_idle(b, n, now, m.state);
+        keep_idle(c, b, n, now, m.state);
         if (!enable) {
-            s_need_rearm = 0u;
+            c->need_rearm = 0u;
             break;
         }
-        if (s_need_rearm)
+        if (c->need_rearm)
             break;
         if (!valid_mode(mode)) {
-            enter_fault(APP_FAULT_BAD_MODE, b, n);
+            enter_fault(c, APP_FAULT_BAD_MODE, b, n);
             break;
         }
-        s_phase = APP_PH_CONFIG;
+        if (!*cfg_slot)
+            break;
+        *cfg_slot = 0u;
+        c->phase = APP_PH_CONFIG;
         configure(b, n, mode);
-        s_active_mode = mode;
-        s_t0 = now;
-        s_phase = APP_PH_WAIT_CL;
+        c->active_mode = mode;
+        c->t0 = now;
+        c->phase = APP_PH_WAIT_CL;
         break;
     case APP_PH_WAIT_CL:
         /* 等待电调状态反馈确认闭环；失能立即退回空闲，等待超时则锁存故障。 */
         if (!enable) {
             mw_set_state(b, n, MW_STATE_IDLE);
-            s_phase = APP_PH_IDLE;
-            s_last_idle = now;
+            c->phase = APP_PH_IDLE;
+            c->last_idle = now;
             break;
         }
         if (m.state == MW_STATE_CLOSED_LOOP) {
-            if (s_active_mode == APP_MODE_POS)
+            if (c->active_mode == APP_MODE_POS)
                 /* 位置模式从反馈位置起步，避免使能时跳向上次目标。 */
-                g_app.target = m.pos;
-            s_fault = APP_FAULT_NONE;
-            s_phase = APP_PH_RUN;
-        } else if ((uint32_t)(now - s_t0) > APP_CL_TIMEOUT_MS) {
+                a->target = m.pos;
+            c->fault = APP_FAULT_NONE;
+            c->phase = APP_PH_RUN;
+        } else if ((uint32_t)(now - c->t0) > APP_CL_TIMEOUT_MS) {
             mw_request(b, n, MW_CMD_ERROR);
-            enter_fault(APP_FAULT_CL_TIMEOUT, b, n);
+            enter_fault(c, APP_FAULT_CL_TIMEOUT, b, n);
         }
         break;
     case APP_PH_RUN:
         /* 闭环期间持续检查使能、轴错误和闭环反馈；模式变化时先退出再重新配置。 */
         if (!enable) {
             mw_set_state(b, n, MW_STATE_IDLE);
-            s_phase = APP_PH_IDLE;
-            s_last_idle = now;
+            c->phase = APP_PH_IDLE;
+            c->last_idle = now;
             break;
         }
         if (m.axis_error != 0u) {
-            enter_fault(APP_FAULT_AXIS_ERROR, b, n);
+            enter_fault(c, APP_FAULT_AXIS_ERROR, b, n);
             break;
         }
         if (m.state != MW_STATE_CLOSED_LOOP) {
-            enter_fault(APP_FAULT_LOST_CL, b, n);
+            enter_fault(c, APP_FAULT_LOST_CL, b, n);
             break;
         }
-        if (mode != s_active_mode) {
+        if (mode != c->active_mode) {
             if (!valid_mode(mode))
-                enter_fault(APP_FAULT_BAD_MODE, b, n);
+                enter_fault(c, APP_FAULT_BAD_MODE, b, n);
             else {
-                s_pending_mode = mode;
+                c->pending_mode = mode;
                 mw_set_state(b, n, MW_STATE_IDLE);
-                s_t0 = now;
-                s_phase = APP_PH_SWITCH;
+                c->t0 = now;
+                c->phase = APP_PH_SWITCH;
             }
             break;
         }
-        send_motion(b, n, s_active_mode, g_app.target);
+        send_motion(b, n, c->active_mode, a->target);
         break;
     case APP_PH_SWITCH:
         /* 等待电调确认已空闲，再应用待切换模式；状态迟迟不变则报告切换超时。 */
         if (!enable) {
             mw_set_state(b, n, MW_STATE_IDLE);
-            s_phase = APP_PH_IDLE;
-            s_last_idle = now;
+            c->phase = APP_PH_IDLE;
+            c->last_idle = now;
             break;
         }
         if (m.state == MW_STATE_IDLE) {
-            s_phase = APP_PH_CONFIG;
-            configure(b, n, s_pending_mode);
-            s_active_mode = s_pending_mode;
-            s_t0 = now;
-            s_phase = APP_PH_WAIT_CL;
-        } else if ((uint32_t)(now - s_t0) > APP_CL_TIMEOUT_MS)
-            enter_fault(APP_FAULT_SWITCH_TIMEOUT, b, n);
+            if (*cfg_slot) {
+                *cfg_slot = 0u;
+                c->phase = APP_PH_CONFIG;
+                configure(b, n, c->pending_mode);
+                c->active_mode = c->pending_mode;
+                c->t0 = now;
+                c->phase = APP_PH_WAIT_CL;
+            }
+        } else if ((uint32_t)(now - c->t0) > APP_CL_TIMEOUT_MS)
+            enter_fault(c, APP_FAULT_SWITCH_TIMEOUT, b, n);
         break;
     case APP_PH_FAULT:
         /* 故障期间持续维持空闲；enable 回零后解除重新使能门槛。故障阶段也按周期重发停机指令。 */
-        keep_idle(b, n, now, m.state);
+        keep_idle(c, b, n, now, m.state);
         if (!enable) {
-            s_phase = APP_PH_IDLE;
-            s_need_rearm = 0u;
+            c->phase = APP_PH_IDLE;
+            c->need_rearm = 0u;
         }
         break;
     default:
         break;
     }
 finish:
-    g_app.phase = s_phase;
-    g_app.active_mode = s_active_mode;
-    g_app.fault = s_fault;
+    a->phase = c->phase;
+    a->active_mode = c->active_mode;
+    a->fault = c->fault;
+}
+
+/* app_motor_tick：采集反馈并推进全部电机控制状态机
+ * 计时：内部通过 HAL_GetTick 获取单调毫秒计时，可自然回绕。
+ * 说明：由调度器按 APP_MOTOR_PERIOD_MS 周期调用；每次调用依次推进全部电机的状态机。
+ * 每拍最多配置一个电机：一次配置最多 7 帧，多台同时使能会挤爆 32 级发送 FIFO；最坏 8 台依次配置也只延迟 16ms。
+ */
+void app_motor_tick(void) {
+    uint32_t now = HAL_GetTick(); /* 同一拍内所有电机使用同一时间基准。 */
+    uint8_t cfg_slot = 1u;
+    for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++)
+        motor_step(&s_ctx[i], &g_app[i], &motors[i], now, &cfg_slot);
+}
+
+void motor_control_test(void)
+{
+    app_motor_tick();
 }

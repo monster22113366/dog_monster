@@ -1,14 +1,22 @@
 /*
  * 本文件属于 App 应用层，调用 mw_can 协议层并依赖 Bsp CAN 接口读取反馈。
  * 对外提供电机控制状态、运行阶段、故障定义及初始化和周期调度接口。
- * 系统初始化时由上层调用 app_motor_init，随后在主循环周期调用 app_motor_tick。
- * 上层通过 g_app 写入使能、模式和目标，并读取反馈、阶段及故障状态；g_app.mode 取 1~3。
+ * 系统初始化时由上层调用 app_motor_init，随后由 app_scheduler 周期调用 app_motor_tick。
+ * 上层通过 g_app[i] 写入使能、模式和目标，并读取反馈、阶段及故障状态；g_app[i].mode 取 1~3。
  */
 #ifndef APP_MOTOR_H
 #define APP_MOTOR_H
 #include "bsp_can.h"
 #include "mw_can.h"
 #include <stdint.h>
+#ifndef APP_MOTOR_PERIOD_MS
+/* 电机状态机调度周期，单位毫秒；由 app_scheduler 按此周期调用 app_motor_tick。 */
+#define APP_MOTOR_PERIOD_MS 2u
+#endif
+#ifndef APP_MOTOR_NUM
+/* 受控电机数量，必须与 app_motor.c 中 motors[] 表长度一致。 */
+#define APP_MOTOR_NUM 8u
+#endif
 /* 数值就是 0x00B 的 B0 控制模式；0（电压）不支持，因为协议里没有电压设定指令，传 0 会按非法模式报 BAD_MODE。
  * 需要按电流给定时，由上层按电机 KT 换算成力矩，再用 TORQUE 模式。
  */
@@ -43,14 +51,15 @@ typedef struct {
     volatile mw_motor_t fb;        /* 输出：协议层整理的最新反馈；状态机写，调试器或上层读。 */
     volatile app_fault_t fault;    /* 输出：最近故障原因；状态机写，调试器或上层读。 */
 } app_state_t;
-extern volatile app_state_t g_app;
+extern volatile app_state_t g_app[APP_MOTOR_NUM];
 /* app_motor_init：初始化电机应用状态和状态机
  * 说明：系统启动时由上层调用一次。
  */
 void app_motor_init(void);
-/* app_motor_tick：采样反馈并推进电机控制状态机
- * 参数：now_ms 为当前毫秒计时值。
- * 说明：由主循环周期调用。
+/* app_motor_tick：采样反馈并推进全部电机控制状态机
+ * 参数：无。
+ * 说明：由调度器按 APP_MOTOR_PERIOD_MS 周期调用，内部通过 HAL_GetTick 获取当前时间；每次调用依次推进全部电机的状态机。
  */
-void app_motor_tick(uint32_t now_ms);
+void app_motor_tick(void);
+void motor_control_test(void);
 #endif

@@ -9,8 +9,9 @@
 #include <string.h>
 
 extern FDCAN_HandleTypeDef hfdcan1;
-/* 每项对应一条硬件 CAN 总线；总线编号按此数组下标传递。 */
-static FDCAN_HandleTypeDef *const s_bus[] = {&hfdcan1};
+extern FDCAN_HandleTypeDef hfdcan2;
+/* 每项对应一条硬件 CAN 总线；下标 0 为 FDCAN1，1 为 FDCAN2。 */
+static FDCAN_HandleTypeDef *const s_bus[] = {&hfdcan1, &hfdcan2};
 _Static_assert(BSP_CAN_BUS_NUM == (sizeof(s_bus) / sizeof(s_bus[0])), "BSP_CAN_BUS_NUM mismatch");
 static bsp_can_stats_t s_stats[sizeof(s_bus) / sizeof(s_bus[0])]; /* 各总线收发、丢帧及 bus-off 计数。 */
 static uint8_t s_type[sizeof(s_bus) / sizeof(s_bus[0])][64]; /* 各节点已学习帧类型：0 未知、1 标准帧、2 扩展帧。 */
@@ -20,7 +21,13 @@ static uint8_t s_type[sizeof(s_bus) / sizeof(s_bus[0])][64]; /* 各节点已学�
  * 参数：handle 为 HAL 提供的 FDCAN 控制器句柄
  * 返回：对应总线编号；未登记句柄返回 0xff。
  */
-static uint8_t bus_of(FDCAN_HandleTypeDef *handle) { return handle == &hfdcan1 ? 0u : 0xffu; }
+static uint8_t bus_of(FDCAN_HandleTypeDef *handle) {
+    for (uint8_t i = 0u; i < (uint8_t)(sizeof(s_bus) / sizeof(s_bus[0])); i++) {
+        if (handle == s_bus[i])
+            return i;
+    }
+    return 0xffu;
+}
 
 /* can_tx：将 mw_can 协议层生成的数据帧放入对应硬件发送队列
  * 参数：bus 为总线号，id 为协议帧标识符，data 为 8 字节载荷
@@ -62,14 +69,16 @@ static void can_tx(uint8_t bus, uint16_t id, const uint8_t data[8]) {
  * 说明：系统启动时调用一次；HAL 配置失败视为不可恢复初始化错误并进入 Error_Handler。
  */
 void bsp_can_init(void) {
-    if (HAL_FDCAN_ConfigGlobalFilter(s_bus[0], FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO0,
-                                     FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK)
-        Error_Handler();
-    if (HAL_FDCAN_ActivateNotification(s_bus[0], FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_BUS_OFF,
-                                       0) != HAL_OK)
-        Error_Handler();
-    if (HAL_FDCAN_Start(s_bus[0]) != HAL_OK)
-        Error_Handler();
+    for (uint8_t i = 0u; i < BSP_CAN_BUS_NUM; i++) {
+        if (HAL_FDCAN_ConfigGlobalFilter(s_bus[i], FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO0,
+                                         FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK)
+            Error_Handler();
+        if (HAL_FDCAN_ActivateNotification(s_bus[i], FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_BUS_OFF,
+                                           0) != HAL_OK)
+            Error_Handler();
+        if (HAL_FDCAN_Start(s_bus[i]) != HAL_OK)
+            Error_Handler();
+    }
     mw_init(can_tx);
 }
 

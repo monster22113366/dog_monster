@@ -1,2 +1,5 @@
 build/
 .spec-workflow/
+.auto-embedded/
+.claude/
+

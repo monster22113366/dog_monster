@@ -3,12 +3,13 @@
  * 对外提供初始化、节点状态快照及总线统计信息查询。
  * 系统启动时由硬件初始化流程调用 bsp_can_init；mw_can 经注册回调请求发送。
  * 本层依赖 STM32 HAL FDCAN 驱动，应用层通过协议层和快照接口使用它。
+ * 当前支持两条总线：总线 0 = FDCAN1，总线 1 = FDCAN2。
  */
 #ifndef BSP_CAN_H
 #define BSP_CAN_H
 #include <stdint.h>
 #include "mw_can.h"
-#define BSP_CAN_BUS_NUM 1u
+#define BSP_CAN_BUS_NUM 2u
 typedef struct {
     uint32_t rx;      /* 已交给协议层处理的有效接收帧数。 */
     uint32_t tx;      /* 已成功加入硬件发送队列的帧数。 */

@@ -1,0 +1,25 @@
+CompileFlags:
+  CompilationDatabase: build
+  Add: [
+    -ID:/APP/arm-gnu-toolchain-14.2.rel1-mingw-w64-i686-arm-none-eabi/arm-none-eabi/include,
+    --sysroot=/APP/arm-gnu-toolchain-14.2.rel1-mingw-w64-i686-arm-none-eabi/arm-none-eabi,
+    --target=arm-none-eabi,
+    -mcpu=cortex-m7,
+    -mthumb,
+    -mfpu=fpv5-d16,
+    -mfloat-abi=hard,
+    -DSTM32H723xx,
+    -DUSE_HAL_DRIVER
+  ]
+  Remove: [-Werror]
+
+Diagnostics:
+  Suppress:
+    - unused-includes
+    - empty-translation-unit
+  ClangTidy:
+    Add: [modernize-*, performance-*]
+    Remove: [modernize-use-auto]
+
+Index:
+  Background: Build
