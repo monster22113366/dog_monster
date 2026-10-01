@@ -96,7 +96,11 @@ void bsp_can_snapshot(uint8_t bus, uint8_t node, mw_motor_t *out) {
     }
     primask = __get_PRIMASK();
     __disable_irq();
-    memcpy(out, mw_get(bus, node), sizeof(*out));
+    const mw_motor_t *src = mw_get(bus, node);
+    if (src == NULL)
+        memset(out, 0, sizeof(*out));
+    else
+        memcpy(out, src, sizeof(*out));
     if (!primask)
         __enable_irq();
 }

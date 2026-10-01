@@ -49,7 +49,12 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     USER_FILE/Bsp/bsp_can.c
     USER_FILE/App/app_motor.c
+    USER_FILE/App/app_dog.c
     USER_FILE/App/app_scheduler.c
+    USER_FILE/Componnet/pid/pid.c
+    USER_FILE/Componnet/leg/leg_kin.c
+    USER_FILE/Componnet/vmc/vmc.c
+    USER_FILE/Componnet/gait/gait.c
     USER_FILE/Componnet/motor_Communication_Protocol/mw_can.c
 )
 
@@ -57,12 +62,16 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     USER_FILE/Bsp
     USER_FILE/App
+    USER_FILE/Componnet/pid
+    USER_FILE/Componnet/leg
+    USER_FILE/Componnet/vmc
+    USER_FILE/Componnet/gait
     USER_FILE/Componnet/motor_Communication_Protocol
 )
 
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    MW_BUS_NUM=1
+    MW_BUS_NUM=2
 )
 
 # Add linked libraries

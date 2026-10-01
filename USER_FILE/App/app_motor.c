@@ -18,8 +18,12 @@
 #define APP_CL_TIMEOUT_MS 500u
 #endif
 #ifndef APP_FB_PERIOD_MS
-/* 反馈查询命令的发送间隔，单位毫秒。 */
-#define APP_FB_PERIOD_MS 10u
+/* 电流和母线电压轮询的发送间隔，单位毫秒。 */
+#define APP_FB_PERIOD_MS 20u
+#endif
+#ifndef APP_ENC_DIV
+/* 每几拍查询一次编码器；2 拍 = 4ms。 */
+#define APP_ENC_DIV 2u
 #endif
 #ifndef APP_IDLE_RESEND_MS
 /* 电调空闲状态命令的重发间隔，单位毫秒。 */
@@ -85,6 +89,7 @@ typedef struct {
     uint32_t rx_count;      /* 上一次观察到的协议层接收帧计数。 */
     uint8_t need_rearm;     /* 必须先让 enable 回到 0，才能接受下一次 enable=1。 */
     uint8_t fb_index;       /* 下一条轮询反馈查询命令在 cmd[] 中的索引。 */
+    uint8_t tick_cnt;       /* 本电机已执行的拍数，用于错开编码器查询 */
     app_phase_t phase;      /* 内部阶段，结束时同步到对应 g_app[i].phase。 */
     app_mode_t active_mode; /* 当前电调配置模式，结束时同步到对应 g_app[i].active_mode。 */
     app_mode_t pending_mode;/* 模式切换期间等待配置的新模式。 */
@@ -161,15 +166,19 @@ static void keep_idle(motor_ctx_t *c, uint8_t b, uint8_t n, uint32_t now, uint8_
         c->last_idle = now;
     }
 }
-/* request_feedback：轮流查询编码器、电流和母线电压反馈
+/* request_feedback：错开编码器查询，并低频轮询电流和母线电压
  * 参数：c 为电机上下文，b 为总线号，n 为节点号，now 为当前毫秒计时
- * 说明：电调会主动发送心跳，但编码器、电流和电压需由请求触发；轮询可避免每周期集中发送全部查询。
+ * 说明：编码器每 APP_ENC_DIV 拍查询一次，电流和电压每 APP_FB_PERIOD_MS 交替查询。
+ * 默认每条总线每拍约 4 力矩帧 + 2 编码器请求 + 2 应答；低频查询和心跳另计。
  */
 static void request_feedback(motor_ctx_t *c, uint8_t b, uint8_t n, uint32_t now) {
-    static const uint8_t cmd[] = {MW_CMD_ENCODER, MW_CMD_IQ, MW_CMD_BUS};
+    static const uint8_t cmd[] = {MW_CMD_IQ, MW_CMD_BUS};
+    c->tick_cnt++;
+    if (c->tick_cnt % APP_ENC_DIV == 0u)
+        mw_request(b, n, MW_CMD_ENCODER);
     if ((uint32_t)(now - c->last_fb) >= APP_FB_PERIOD_MS) {
         mw_request(b, n, cmd[c->fb_index]);
-        c->fb_index = (uint8_t)((c->fb_index + 1u) % 3u);
+        c->fb_index ^= 1u;
         c->last_fb = now;
     }
 }
@@ -195,6 +204,7 @@ void app_motor_init(void) {
         /* 默认选力矩模式，这样上电后直接置 enable 不会因为 mode=0 报错。 */
         g_app[i].mode = APP_MODE_TORQUE;
         s_ctx[i].need_rearm = 1u;
+        s_ctx[i].tick_cnt = (uint8_t)i;
         s_ctx[i].phase = APP_PH_OFFLINE;
         s_ctx[i].active_mode = APP_MODE_TORQUE;
         s_ctx[i].pending_mode = APP_MODE_TORQUE;

@@ -1,3 +1,9 @@
+//在build目录下进行编译:
+rm -rf *
+
 cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake ..
 
+ninja
+
+//工程主目录进行烧录(或者用ozone直接烧录)
 openocd -f ./openocd.cfg
