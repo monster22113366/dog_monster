@@ -46,17 +46,27 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add sources to executable
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+set(USER_SOURCES
     USER_FILE/Bsp/bsp_can.c
+    USER_FILE/Bsp/bsp_imu.c
+    USER_FILE/Bsp/bsp_tim.c
     USER_FILE/App/app_motor.c
     USER_FILE/App/app_dog.c
+    USER_FILE/App/app_imu.c
+    USER_FILE/App/app_ctrl.c
+    USER_FILE/App/app_log.c
     USER_FILE/App/app_scheduler.c
     USER_FILE/Componnet/pid/pid.c
     USER_FILE/Componnet/leg/leg_kin.c
     USER_FILE/Componnet/vmc/vmc.c
     USER_FILE/Componnet/gait/gait.c
+    USER_FILE/Componnet/att/att_est.c
     USER_FILE/Componnet/motor_Communication_Protocol/mw_can.c
 )
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${USER_SOURCES})
+
+# 仅对用户代码启用 -Og，保持可调试；CubeMX 生成代码与 HAL 仍按 CMAKE_BUILD_TYPE。
+set_source_files_properties(${USER_SOURCES} PROPERTIES COMPILE_OPTIONS "-Og")
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -66,6 +76,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     USER_FILE/Componnet/leg
     USER_FILE/Componnet/vmc
     USER_FILE/Componnet/gait
+    USER_FILE/Componnet/att
     USER_FILE/Componnet/motor_Communication_Protocol
 )
 

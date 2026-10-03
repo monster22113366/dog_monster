@@ -1,8 +1,10 @@
 /*
  * 本文件属于 App 应用层，借助 mw_can 组织电调协议命令，并通过 Bsp CAN 获取反馈。
- * 对外实现电机初始化和周期状态机；由系统初始化代码及主循环调用。
+ * 对外实现电机初始化和周期状态机；由系统初始化代码及 app_ctrl 定时中断调用。
  * 依赖 app_motor.h、mw_can 协议接口和 bsp_can_snapshot 硬件适配接口。
  * 调试方法：在调试器 Live Watch 中修改 g_app[i].enable、g_app[i].mode、g_app[i].target；g_app[i].mode 取 1~3。
+ * 出故障时在 Live Watch 写 g_motor_kill=1 一键失能。
+ * 电调启用轴级看门狗时，本文件在进入闭环前与 WAIT_CL/SWITCH 期间用零力矩帧喂狗；RUN 期间由运动指令喂狗。
  */
 #include "app_motor.h"
 #include "stm32h7xx_hal.h"
@@ -30,12 +32,12 @@
 #define APP_IDLE_RESEND_MS 20u
 #endif
 #ifndef APP_VEL_LIMIT
-/* 配置给电调的速度限值，单位 turns/s。 */
+/* 配置给电调的速度限值，单位 turns/s（转子侧）；10 turns/s ÷ 减速比 8 = 75 rpm（输出侧，上位机显示值）。 */
 #define APP_VEL_LIMIT 10.0f
 #endif
 #ifndef APP_CUR_LIMIT
-/* 配置给电调的电流限值，单位 A。 */
-#define APP_CUR_LIMIT 5.0f
+/* 配置给电调的电流限值，单位 A；每次使能经 mw_set_limits 下发，会覆盖上位机设置。20 A × Kt 0.183 Nm/A × 减速比 8 ≈ 29 Nm（关节侧），整机限幅由 app_dog 的 tau_max 负责，此值仅作后备。 */
+#define APP_CUR_LIMIT 20.0f
 #endif
 #ifndef APP_TRAJ_VEL
 /* 位置轨迹最大速度，单位 turns/s。 */
@@ -79,6 +81,29 @@ static const struct {
 _Static_assert(sizeof(modes) / sizeof(modes[0]) == APP_MODE_POS - APP_MODE_TORQUE + 1,
                "modes must match app_mode_t");
 volatile app_state_t g_app[APP_MOTOR_NUM]; /* Live Watch 和上层读写的公开状态。 */
+volatile uint8_t g_motor_kill;
+/* 记录器只读取非 volatile 影子数组，不改变电机状态机与 HAL 超时时基。 */
+static float s_motor_target[APP_MOTOR_NUM];
+static uint8_t s_motor_phase[APP_MOTOR_NUM];
+static uint8_t s_motor_fault[APP_MOTOR_NUM];
+static const sim_var_desc_t s_motor_vars[] = {
+    {"target", SIM_VAR_F32, APP_MOTOR_NUM, s_motor_target},
+    {"phase", SIM_VAR_U8, APP_MOTOR_NUM, s_motor_phase},
+    {"fault", SIM_VAR_U8, APP_MOTOR_NUM, s_motor_fault},
+};
+const sim_vars_t g_motor_vars = {"motor", s_motor_vars, sizeof(s_motor_vars) / sizeof(s_motor_vars[0])};
+
+/* log_snapshot：发布全部电机本拍目标、阶段与故障，供通用记录器搬运。 */
+static void log_snapshot(void) {
+    for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
+        s_motor_target[i] = g_app[i].target;
+        s_motor_phase[i] = (uint8_t)g_app[i].phase;
+        s_motor_fault[i] = (uint8_t)g_app[i].fault;
+    }
+}
+
+static uint32_t s_estop_t;  /* 上次群发急停时间，单位毫秒。 */
+static uint8_t s_estop_on;  /* 本次失能是否已群发过。 */
 /* 电机状态机内部上下文；跨 tick 保持，只在本文件内可见。 */
 typedef struct {
     uint32_t last_tick;     /* 上一次执行状态机的时间，单位毫秒。 */
@@ -97,6 +122,12 @@ typedef struct {
 } motor_ctx_t;
 /* 只由 app_motor_init 和 app_motor_tick 直接访问，其余函数通过参数取得。 */
 static motor_ctx_t s_ctx[APP_MOTOR_NUM];
+
+/* 向全部电机群发急停，不论在线与否。 */
+static void estop_all(void) {
+    for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++)
+        mw_estop(motors[i].bus, motors[i].node);
+}
 
 /* 判断应用模式值是否对应 modes 表中的一项，防止非法索引。 */
 static int valid_mode(app_mode_t mode) {
@@ -134,14 +165,19 @@ static void send_motion(uint8_t b, uint8_t n, app_mode_t mode, float x) {
         break;
     }
 }
+/* 用零力矩输入喂电调轴级看门狗；在位置/速度模式下仅把力矩前馈置 0，不产生运动；电调空闲时只更新输入值，不会使能。 */
+static void feed_watchdog(uint8_t b, uint8_t n) {
+    mw_torque(b, n, 0.0f);
+}
 /* configure：按给定模式依序配置电调并请求进入闭环
  * 参数：b 为总线号，n 为节点号，mode 为目标控制模式
- * 说明：仅在首次使能或模式切换时调用；先清旧错误，再设控制/输入模式和限值，位置模式额外设轨迹参数，最后进入闭环，确保工作状态使用完整配置。
+ * 说明：仅在首次使能或模式切换时调用；先喂狗再清旧错误，再设控制/输入模式和限值，位置模式额外设轨迹参数，最后再次喂狗并进入闭环，确保工作状态使用完整配置。
  */
 static void configure(uint8_t b, uint8_t n, app_mode_t mode) {
     if (!valid_mode(mode))
         return;
-    /* 清除电调记录的旧故障，避免历史错误阻止本次启用。 */
+    /* 先喂狗再清除电调记录的旧故障，避免看门狗计数为 0 时立即再次超时。 */
+    feed_watchdog(b, n);
     mw_clear_errors(b, n);
     /* 选择控制量类型和输入解释方式，确定后续目标命令的含义。 */
     mw_set_mode(b, n, mode, modes[mode_index(mode)].input);
@@ -153,7 +189,8 @@ static void configure(uint8_t b, uint8_t n, app_mode_t mode) {
         mw_set_traj_accel(b, n, APP_TRAJ_ACC, APP_TRAJ_ACC);
         mw_set_traj_inertia(b, n, APP_TRAJ_INERTIA);
     }
-    /* 所有参数已下发后才进入闭环，使驱动按目标模式开始控制。 */
+    /* 所有参数已下发后再次喂狗，防止配置帧排队期间超时，再进入闭环。 */
+    feed_watchdog(b, n);
     mw_set_state(b, n, MW_STATE_CLOSED_LOOP);
 }
 /* keep_idle：在电调尚未空闲时按间隔重复请求空闲状态
@@ -200,6 +237,9 @@ static void enter_fault(motor_ctx_t *c, app_fault_t fault, uint8_t b, uint8_t n)
 void app_motor_init(void) {
     memset((void *)g_app, 0, sizeof(g_app));
     memset((void *)s_ctx, 0, sizeof(s_ctx));
+    g_motor_kill = 0u;
+    s_estop_t = 0u;
+    s_estop_on = 0u;
     for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
         /* 默认选力矩模式，这样上电后直接置 enable 不会因为 mode=0 报错。 */
         g_app[i].mode = APP_MODE_TORQUE;
@@ -210,6 +250,21 @@ void app_motor_init(void) {
         s_ctx[i].pending_mode = APP_MODE_TORQUE;
         s_ctx[i].fault = APP_FAULT_NONE;
     }
+    log_snapshot();
+}
+
+/* app_motor_kill：置位一键失能标志
+ * 说明：只写标志不发帧，可在任意上下文（含按键中断）调用。
+ */
+void app_motor_kill(void) {
+    g_motor_kill = 1u;
+}
+
+/* app_motor_kill_release：清除一键失能标志
+ * 说明：只在主循环上下文调用；解除后仍需 enable 先回零再置一。
+ */
+void app_motor_kill_release(void) {
+    g_motor_kill = 0u;
 }
 
 /* motor_step：推进单个电机的状态机
@@ -218,6 +273,7 @@ void app_motor_init(void) {
  * 说明：负责单个电机的通信超时、反馈查询、状态配置和目标发送。
  * 状态转移表：
    *   当前阶段          条件                                      下一阶段
+   *   任意              g_motor_kill=1                             FAULT(KILLED)，期间忽略 enable
    *   任意(非OFFLINE)   200ms 内没有新帧                           OFFLINE
    *   OFFLINE           近期收到帧                                IDLE（需要重新使能）
    *   IDLE              enable 先为 0 再为 1，且 mode 允许，且本拍配置名额未被占用   CONFIG → 同一拍进入 WAIT_CL
@@ -254,6 +310,12 @@ static void motor_step(motor_ctx_t *c, volatile app_state_t *a, const motor_t *m
     if (m.rx_count != c->rx_count) {
         c->rx_count = m.rx_count;
         c->last_rx = now;
+    }
+    if (g_motor_kill) {
+        c->phase = APP_PH_FAULT;
+        c->fault = APP_FAULT_KILLED;
+        c->need_rearm = 1u;
+        goto finish;
     }
     if (c->phase != APP_PH_OFFLINE && (uint32_t)(now - c->last_rx) > APP_RX_TIMEOUT_MS)
         c->phase = APP_PH_OFFLINE;
@@ -300,6 +362,8 @@ static void motor_step(motor_ctx_t *c, volatile app_state_t *a, const motor_t *m
             c->last_idle = now;
             break;
         }
+        /* 闭环确认（心跳）到达之前持续喂狗，防止在 RUN 开始发运动指令前超时。 */
+        feed_watchdog(b, n);
         if (m.state == MW_STATE_CLOSED_LOOP) {
             if (c->active_mode == APP_MODE_POS)
                 /* 位置模式从反馈位置起步，避免使能时跳向上次目标。 */
@@ -348,6 +412,8 @@ static void motor_step(motor_ctx_t *c, volatile app_state_t *a, const motor_t *m
             c->last_idle = now;
             break;
         }
+        /* 闭环确认（心跳）到达之前持续喂狗，防止在 RUN 开始发运动指令前超时。 */
+        feed_watchdog(b, n);
         if (m.state == MW_STATE_IDLE) {
             if (*cfg_slot) {
                 *cfg_slot = 0u;
@@ -379,14 +445,33 @@ finish:
 
 /* app_motor_tick：采集反馈并推进全部电机控制状态机
  * 计时：内部通过 HAL_GetTick 获取单调毫秒计时，可自然回绕。
- * 说明：由调度器按 APP_MOTOR_PERIOD_MS 周期调用；每次调用依次推进全部电机的状态机。
- * 每拍最多配置一个电机：一次配置最多 7 帧，多台同时使能会挤爆 32 级发送 FIFO；最坏 8 台依次配置也只延迟 16ms。
+ * 说明：由调度器按 APP_MOTOR_PERIOD_MS 周期调用；每次调用依次推进全部电机的状态机。失能时先群发急停。
+ * 每拍最多配置一个电机：一次配置最多 9 帧，多台同时使能会挤爆 32 级发送 FIFO；最坏 8 台依次配置也只延迟 16ms。
  */
 void app_motor_tick(void) {
     uint32_t now = HAL_GetTick(); /* 同一拍内所有电机使用同一时间基准。 */
     uint8_t cfg_slot = 1u;
+    if (g_motor_kill) {
+        if (!s_estop_on || (uint32_t)(now - s_estop_t) >= APP_IDLE_RESEND_MS) {
+            estop_all();
+            s_estop_t = now;
+            s_estop_on = 1u;
+        }
+    } else {
+        s_estop_on = 0u;
+    }
     for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++)
         motor_step(&s_ctx[i], &g_app[i], &motors[i], now, &cfg_slot);
+    log_snapshot();
+}
+
+/* g_motor_all_running：仅当八台电机全部处于 RUN 时返回 1。 */
+uint8_t g_motor_all_running(void) {
+    for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
+        if (g_app[i].phase != APP_PH_RUN)
+            return 0u;
+    }
+    return 1u;
 }
 
 void motor_control_test(void)

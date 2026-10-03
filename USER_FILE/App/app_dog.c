@@ -1,15 +1,18 @@
 /*
  * 本文件属于 App 应用层，组合 PID、腿运动学、VMC 和步态组件实现四足整机控制。
  * 仅通过 g_app[] 读取转子位置、速度和电机阶段，并写入力矩模式、使能和目标。
+ * 通过 app_imu.h 的 g_imu 读取机身姿态，站立渐变结束后及小跑中按增益修正足端高度。
  * 调试参数及观测量集中在 g_dog；其余跨拍状态集中在 s_dog，组件不访问硬件。
+ * 依赖 app_ctrl 控制时基及 app_log 描述符接口。
  */
 #include "app_dog.h"
 #include "app_motor.h"
+#include "app_imu.h"
 #include "pid.h"
 #include "leg_kin.h"
 #include "vmc.h"
 #include "gait.h"
-#include "stm32h7xx_hal.h"
+#include "app_ctrl.h"
 #include <math.h>
 #include <string.h>
 
@@ -63,33 +66,91 @@
 /* 摆动段内抬腿最高点的位置比例，无量纲。 */
 #define DOG_GAIT_APEX 0.32f
 #endif
+#ifndef DOG_HIP_X
+/* 髋关节轴（大腿转轴、膝电机所在轴）到机身中心的前后距离，单位 m。
+ * body.step 电机板 z=±200 mm 孔，前后髋轴间距 40 cm；用户量得的髋电机出轴间距
+ * 20 cm 是同步带主动轴间距，不是该值；待实物确认。 */
+#define DOG_HIP_X 0.200f
+#endif
+#ifndef DOG_HIP_Y
+/* 腿平面到机身中心的横向距离，单位 m，用户实测。 */
+#define DOG_HIP_Y 0.142f
+#endif
+#ifndef DOG_FF_BLEND
+/* TROT 支撑/摆动切换处重力前馈的过渡宽度，占步态周期的比例，无量纲。 */
+#define DOG_FF_BLEND 0.1f
+#endif
 
 _Static_assert(APP_MOTOR_NUM == 8u, "dog requires eight motors");
 
-/* 腿与电机映射。motors[] 下标：0~3 = CAN1 节点 1~4（前腿），4~7 = CAN2 节点 1~4（后腿）；
+/* 参数含义:
+ * hip: 髋关节
+ * knee: 膝关节
+ * s_hip/s_knee: sign_hip/sign_knee,髋/膝关节方向
+ * x_sign: x 轴方向。
+
+ * 腿与电机映射：
+ * (app_motor.c)里的电机数组 motors[] 下标：0~3 = CAN1 节点 1~4（前腿），4~7 = CAN2 节点 1~4（后腿）；
  * 节点 2/1 = 左腿 髋/膝，节点 4/3 = 右腿 髋/膝（与上一代一致）。
  * 安装：以狗为参照，节点 1、2 在左侧且输出轴朝左，节点 3、4 在右侧且输出轴朝右。
+
+ * 推导过程：
  * 实测：力矩模式 target 为正时，正对输出轴看电机顺时针转；且 fb.pos 增大、fb.vel 为正，
  * 即编码器正方向与力矩正方向一致，关节角与力矩共用 s_hip/s_knee。
- * 推导：左侧顺时针 = 足端向前摆；右侧顺时针 = 足端向后摆，但右腿腿系 x 已镜像，
- * 腿系内同样是 q 增大。故 8 台电机在腿系内符号均为 +1。
- * x_sign：左腿 +1，右腿 -1（腿系 x = 机体 x * x_sign）。 */
+ * 左右腿机械镜像，四条腿的腿系都与机体系 x 同向（+x 前，+z 下），折叠时足端都在髋前。
+ * 推导：左侧顺时针 = 足端向前 = 腿系 q 增大，符号 +1；
+ * 右侧顺时针 = 足端向后 = 腿系 q 减小，符号 -1。
+ * x_sign：四条腿均为 +1（腿系 x = 机体 x * x_sign），保留该字段便于以后适配其他构型。 */
 static const struct {
     uint8_t hip, knee;
     int8_t s_hip, s_knee, x_sign;
 } legs[4] = {
     {1, 0, +1, +1, +1}, /* LF：CAN1 髋=节点2，膝=节点1 */
-    {3, 2, +1, +1, -1}, /* RF：CAN1 髋=节点4，膝=节点3 */
+    {3, 2, -1, -1, +1}, /* RF：CAN1 髋=节点4，膝=节点3 */
     {5, 4, +1, +1, +1}, /* LB：CAN2 髋=节点2，膝=节点1 */
-    {7, 6, +1, +1, -1}, /* RB：CAN2 髋=节点4，膝=节点3 */
+    {7, 6, -1, -1, +1}, /* RB：CAN2 髋=节点4，膝=节点3 */
 };
+
+/* 腿杆长度。 */
 static const leg_geom_t geometry = {DOG_L1, DOG_L2, DOG_L_MIN, DOG_L_MAX};
-volatile dog_debug_t g_dog; /* Live Watch 唯一公开的整机调试状态。 */
+/* Live Watch 唯一公开的整机调试状态。 */
+volatile dog_debug_t g_dog;
+
+/* 二维量按行主序展平，足端位置使用机体系；记录器只读取普通存储快照。 */
+static struct {
+    float p[8], p_ref[8], tau[8], dz[4];
+    uint8_t mode, zeroed, fault;
+} s_dog_log;
+static const sim_var_desc_t s_dog_vars[] = {
+    {"p", SIM_VAR_F32, 8u, s_dog_log.p},
+    {"p_ref", SIM_VAR_F32, 8u, s_dog_log.p_ref},
+    {"tau", SIM_VAR_F32, 8u, s_dog_log.tau},
+    {"mode", SIM_VAR_U8, 0u, &s_dog_log.mode},
+    {"zeroed", SIM_VAR_U8, 0u, &s_dog_log.zeroed},
+    {"fault", SIM_VAR_U8, 0u, &s_dog_log.fault},
+    {"dz", SIM_VAR_F32, 4u, s_dog_log.dz},
+};
+const sim_vars_t g_dog_vars = {"dog", s_dog_vars, sizeof(s_dog_vars) / sizeof(s_dog_vars[0])};
+
+/* log_snapshot：发布本拍实际足端、足端目标、关节力矩、姿态修正与整机状态。 */
+static void log_snapshot(void) {
+    for (uint8_t i = 0u; i < 4u; i++) {
+        for (uint8_t j = 0u; j < 2u; j++) {
+            s_dog_log.p[2u * i + j] = g_dog.p[i][j];
+            s_dog_log.p_ref[2u * i + j] = g_dog.p_ref[i][j];
+            s_dog_log.tau[2u * i + j] = g_dog.tau[i][j];
+        }
+        s_dog_log.dz[i] = g_dog.dz[i];
+    }
+    s_dog_log.mode = g_dog.mode;
+    s_dog_log.zeroed = g_dog.zeroed;
+    s_dog_log.fault = g_dog.fault;
+}
 
 /* 所有可变跨拍状态集中保存，角度为 rad，位置为 m，时间为 s（last_ms 除外）。 */
 static struct {
     float pos0[8];             /* 折叠零位的转子圈数。 */
-    uint32_t last_ms;          /* 上一次调用的 HAL 毫秒计时。 */
+    uint32_t last_ms;          /* 上一次调用的控制节拍 ms。 */
     dog_mode_t mode;
     uint8_t entry_pending;     /* 等待全部电机 RUN 后再捕获入口姿态。 */
     float q_ref[4][2];
@@ -100,14 +161,21 @@ static struct {
     float stride_cur;
     float last_p_ref[4][2];    /* 上一拍腿系目标，用于数值求导。 */
     uint8_t first_tick;
+    float att_i[2];            /* 姿态积分 {roll, pitch}，rad·s。 */
 } s_dog;
 
-/* 单拍腿系反馈，不保存跨拍历史。 */
+/* 单拍腿系反馈，不保存跨拍历史。 
+ * q[2] = {qh, qk}，是关节角
+ * p[2] = {x, z}，是足端位置
+ * J[2][2] = {dx/dqh, dx/dqk; dz/dqh, dz/dqk}，是雅可比矩阵
+ * v[2] = {dx/dt, dz/dt}，是足端速度
+*/
+
 typedef struct {
     float q[2], p[2], J[2][2], v[2];
 } leg_feedback_t;
 
-/* update_feedback：把转子反馈换算为腿系角度、足端位置、雅可比和速度
+/* update_feedback：把转子反馈的转子位置，电机速度换算为关节角，再把关节角换算为足端位置、足端速度和雅可比矩阵(足端位置 {x, z} 对两个电机角 {qh, qk} 的偏导数)
  * 参数：fb 为同一拍电机快照；state 接收四腿运动学结果
  * 返回：任一腿运动学失败或出现非有限反馈时为 1，否则为 0。
  */
@@ -147,7 +215,56 @@ static float clamp_tau(float tau, float limit) {
     return tau < -limit ? -limit : (tau > limit ? limit : tau);
 }
 
-/* app_dog_init：复位整机内部状态与调试接口，设置默认控制参数。 */
+/* stance_weight：步态相位对应的支撑权重，[0.5,1) 为支撑段，在 0.5 和 1.0 两个边界做对称的 s5 过渡。
+ * 对角两组相位差 0.5，两组权重之和恒为 1，因此总支撑力连续。 */
+static float stance_weight(float phase) {
+    const float h = 0.5f * DOG_FF_BLEND;
+    if (phase < 0.5f - h)
+        phase += 1.0f;
+    return gait_s5((phase - (0.5f - h)) / DOG_FF_BLEND) * gait_s5(((1.0f + h) - phase) / DOG_FF_BLEND);
+}
+
+/* att_correct：由机身 roll/pitch 计算各腿足端 z 目标修正量（+z 向下 = 伸腿 = 抬高该角）
+ * 参数：on 为 1 时计算并积分，0 时输出 0 且清积分；dt 为本拍间隔 s；dz 接收四腿修正 m
+ * 返回：无
+ * 说明：角点高度偏差 ≈ y·roll - x·pitch，修正 dz = -(y·u_roll - x·u_pitch)，u = kp·角 + ki·∫角 + kd·角速度；
+ *       每腿限幅 ±att_dz_max，积分按同一限幅抗饱和。增益全为 0 时等价于关闭。
+ */
+static void att_correct(uint8_t on, float dt, float dz[4]) {
+    static const float hx[4] = {DOG_HIP_X, DOG_HIP_X, -DOG_HIP_X, -DOG_HIP_X};
+    static const float hy[4] = {DOG_HIP_Y, -DOG_HIP_Y, DOG_HIP_Y, -DOG_HIP_Y};
+    const float lim = g_dog.att_dz_max > 0.0f ? g_dog.att_dz_max : 0.0f;
+    if (!on || !g_imu.ok) {
+        s_dog.att_i[0] = s_dog.att_i[1] = 0.0f;
+        for (uint8_t i = 0u; i < 4u; i++)
+            dz[i] = 0.0f;
+        return;
+    }
+    const float ang[2] = {g_imu.roll, g_imu.pitch};
+    const float rate[2] = {g_imu.gyro[0], g_imu.gyro[1]};
+    const float arm[2] = {DOG_HIP_Y, DOG_HIP_X};
+    float u[2];
+    for (uint8_t k = 0u; k < 2u; k++) {
+        s_dog.att_i[k] += ang[k] * dt;
+        if (g_dog.att_ki > 0.0f) {
+            const float i_max = lim / (arm[k] * g_dog.att_ki);
+            s_dog.att_i[k] = s_dog.att_i[k] < -i_max ? -i_max : (s_dog.att_i[k] > i_max ? i_max : s_dog.att_i[k]);
+        } else {
+            s_dog.att_i[k] = 0.0f;
+        }
+        u[k] = g_dog.att_kp * ang[k] + g_dog.att_ki * s_dog.att_i[k] + g_dog.att_kd * rate[k];
+    }
+    for (uint8_t i = 0u; i < 4u; i++) {
+        const float d = -(hy[i] * u[0] - hx[i] * u[1]);
+        dz[i] = d < -lim ? -lim : (d > lim ? lim : d);
+    }
+}
+
+/* app_dog_init：复位整机内部状态与调试接口，设置默认控制参数
+ * 参数：无
+ * 返回：无
+ * 说明：姿态增益由清零操作设为 0，默认关闭修正。
+ */
 void app_dog_init(void) {
     memset((void *)&g_dog, 0, sizeof(g_dog));
     memset(&s_dog, 0, sizeof(s_dog));
@@ -157,22 +274,27 @@ void app_dog_init(void) {
     g_dog.kp_z = 1200.0f;
     g_dog.kd_x = 20.0f;
     g_dog.kd_z = 30.0f;
-    g_dog.ff_z = 0.0f;
+    g_dog.ff_z = 30.0f;
     g_dog.hold_kp = 15.0f;
     g_dog.hold_kd = 0.3f;
-    g_dog.tau_max = 6.0f;
+    g_dog.tau_max = 15.0f;
     g_dog.period = 0.5f;
     g_dog.stride = 0.0f;
     g_dog.height = 0.05f;
-    s_dog.last_ms = HAL_GetTick();
+    g_dog.att_dz_max = 0.04f;
+    /* 控制时基在拍末推进；首拍同样按完整的 2 ms 积分。 */
+    s_dog.last_ms = app_ctrl_ms() - APP_CTRL_PERIOD_MS;
+    log_snapshot();
 }
 
 /* app_dog_tick：处理反馈、零位和模式切换，最后统一发布每腿与每电机目标
+ * 参数：无
+ * 返回：无
  * 说明：非 PASSIVE 模式仅在全部电机 RUN 且入口初始化完成后输出力矩。
  * 离线、电机故障和运动学错误立即退回 PASSIVE；毫秒计时差支持自然回绕。
  */
 void app_dog_tick(void) {
-    const uint32_t now = HAL_GetTick();
+    const uint32_t now = app_ctrl_ms();
     float dt = (uint32_t)(now - s_dog.last_ms) * 0.001f;
     s_dog.last_ms = now;
     dt = dt < 0.001f ? 0.001f : (dt > 0.02f ? 0.02f : dt);
@@ -253,6 +375,10 @@ void app_dog_tick(void) {
     }
 
     const uint8_t active = s_dog.mode != DOG_PASSIVE && running && !s_dog.entry_pending;
+    /* 姿态修正只在站立渐变结束后及小跑中生效；其余时刻清积分。 */
+    float dz[4];
+    att_correct(active && (s_dog.mode == DOG_TROT ||
+                           (s_dog.mode == DOG_STAND && s_dog.ramp_time >= DOG_STAND_RAMP_S)), dt, dz);
     for (uint8_t i = 0u; i < 8u; i++) {
         if (s_dog.mode != DOG_PASSIVE)
             g_app[i].mode = APP_MODE_TORQUE;
@@ -299,10 +425,11 @@ void app_dog_tick(void) {
                     v_ref[j] = (p_ref[j] - s_dog.last_p_ref[i][j]) / dt;
                 s_dog.last_p_ref[i][j] = p_ref[j];
             }
-            if (phase < 0.5f)
-                ff_z = 0.0f;
+            ff_z = 2.0f * g_dog.ff_z * stance_weight(phase);
         }
+        g_dog.dz[i] = dz[i];
         if (active && (s_dog.mode == DOG_STAND || s_dog.mode == DOG_TROT)) {
+            p_ref[1] += dz[i];
             const vmc_gain_t gains = {{g_dog.kp_x, g_dog.kp_z},
                                      {g_dog.kd_x, g_dog.kd_z},
                                      {0.0f, ff_z}, {DOG_F_MAX, DOG_F_MAX}};
@@ -328,4 +455,5 @@ void app_dog_tick(void) {
     if (active && s_dog.mode == DOG_TROT)
         s_dog.first_tick = 0u;
     g_dog.mode = (uint8_t)s_dog.mode;
+    log_snapshot();
 }

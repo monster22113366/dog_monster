@@ -1,16 +1,17 @@
 /*
  * 本文件属于 App 应用层，调用 mw_can 协议层并依赖 Bsp CAN 接口读取反馈。
  * 对外提供电机控制状态、运行阶段、故障定义及初始化和周期调度接口。
- * 系统初始化时由上层调用 app_motor_init，随后由 app_scheduler 周期调用 app_motor_tick。
+ * 系统初始化时由上层调用 app_motor_init，随后由 app_ctrl 周期调用 app_motor_tick。
  * 上层通过 g_app[i] 写入使能、模式和目标，并读取反馈、阶段及故障状态；g_app[i].mode 取 1~3。
  */
 #ifndef APP_MOTOR_H
 #define APP_MOTOR_H
+#include "app_log.h"
 #include "bsp_can.h"
 #include "mw_can.h"
 #include <stdint.h>
 #ifndef APP_MOTOR_PERIOD_MS
-/* 电机状态机调度周期，单位毫秒；由 app_scheduler 按此周期调用 app_motor_tick。 */
+/* 电机状态机调度周期，单位毫秒；由 app_ctrl 按此周期调用 app_motor_tick。 */
 #define APP_MOTOR_PERIOD_MS 2u
 #endif
 #ifndef APP_MOTOR_NUM
@@ -40,7 +41,8 @@ typedef enum {
     APP_FAULT_LOST_CL,        /* 闭环丢失：运行中反馈状态不再是闭环。 */
     APP_FAULT_AXIS_ERROR,     /* 电机轴故障：反馈中的轴错误码非零。 */
     APP_FAULT_SWITCH_TIMEOUT, /* 模式切换超时：电调未及时确认进入空闲。 */
-    APP_FAULT_BAD_MODE        /* 模式无效：收到范围之外的模式值。 */
+    APP_FAULT_BAD_MODE,       /* 模式无效：收到范围之外的模式值。 */
+    APP_FAULT_KILLED          /* 一键失能：g_motor_kill 置位，全部电机急停并锁存。 */
 } app_fault_t;
 typedef struct {
     volatile uint8_t enable;       /* 输入：0 禁止、1 请求运行；调试器或上层写，状态机读。 */
@@ -52,14 +54,27 @@ typedef struct {
     volatile app_fault_t fault;    /* 输出：最近故障原因；状态机写，调试器或上层读。 */
 } app_state_t;
 extern volatile app_state_t g_app[APP_MOTOR_NUM];
+extern const sim_vars_t g_motor_vars;
+/* 输入：1 = 一键失能（调试器 Live Watch 可直接写），0 = 解除；解除后需 enable 先回 0 再置 1 才会重新使能。 */
+extern volatile uint8_t g_motor_kill;
 /* app_motor_init：初始化电机应用状态和状态机
  * 说明：系统启动时由上层调用一次。
  */
 void app_motor_init(void);
+/* app_motor_kill：置位 g_motor_kill，一键失能
+ * 说明：只写标志不发帧，可在任意上下文（含按键中断）调用；下一拍 app_motor_tick 向全部电机发 0x002 急停。
+ */
+void app_motor_kill(void);
+/* app_motor_kill_release：清除 g_motor_kill
+ * 说明：只在主循环上下文调用。
+ */
+void app_motor_kill_release(void);
 /* app_motor_tick：采样反馈并推进全部电机控制状态机
  * 参数：无。
- * 说明：由调度器按 APP_MOTOR_PERIOD_MS 周期调用，内部通过 HAL_GetTick 获取当前时间；每次调用依次推进全部电机的状态机。
+ * 说明：由调度器按 APP_MOTOR_PERIOD_MS 周期调用，内部通过 HAL_GetTick 获取当前时间；每次调用依次推进全部电机的状态机。失能时先群发急停。
  */
 void app_motor_tick(void);
+/* g_motor_all_running：返回全部电机是否均处于 APP_PH_RUN，供记录帧 flags 使用。 */
+uint8_t g_motor_all_running(void);
 void motor_control_test(void);
 #endif

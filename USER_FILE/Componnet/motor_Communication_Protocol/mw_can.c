@@ -69,8 +69,8 @@ void mw_recv(uint8_t bus, uint16_t can_id, const uint8_t *data, uint8_t len)
         m->controller_err = (data[5] >> 2) & 1; m->system_err = (data[5] >> 3) & 1;
         m->traj_done = data[5] >> 7; m->life = data[7];
         break;
-    /* 错误：B0~B3 为 u32 错误码，含义【需向厂商确认】，类型由调用方记录。 */
-    case MW_CMD_ERROR: memcpy(&m->error, data, 4); break;
+    /* 错误：B0~B7 整体存为 u64；u32 类型高 4 字节为 0；类型由调用方记录。 */
+    case MW_CMD_ERROR: memcpy(&m->error, data, 8); break;
     /* 编码器：转子侧位置 turns、速度 turns/s。 */
     case MW_CMD_ENCODER: read_pair(&m->pos, &m->vel, data); break;
     /* 编码器计数：多圈、单圈，均为 i32 counts。 */
@@ -81,7 +81,7 @@ void mw_recv(uint8_t bus, uint16_t can_id, const uint8_t *data, uint8_t len)
     case MW_CMD_BUS: read_pair(&m->bus_v, &m->bus_i, data); break;
     /* 力矩：设定值、实测值，单位 Nm。 */
     case MW_CMD_TORQUES: read_pair(&m->torque_set, &m->torque, data); break;
-    /* 功率：电功率、机械功率，单位【需向厂商确认】，按 ODrive 惯例 W。 */
+    /* 功率：电功率、机械功率，单位 W。 */
     case MW_CMD_POWERS: read_pair(&m->elec_power, &m->mech_power, data); break;
     /* 未实现解析的命令直接忽略，不累计接收计数。 */
     default: return;

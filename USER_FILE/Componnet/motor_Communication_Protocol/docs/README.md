@@ -382,7 +382,7 @@ void on_can_rx(uint8_t bus, bool is_ext, uint32_t raw_id, const uint8_t d[8], ui
     switch (cmd) {
     case 0x001: parse_heartbeat(m, d); m->frame_ext = is_ext; m->known = true; break;
     case 0x009: parse_f32_pair(&m->pos, &m->vel, d); m->frame_ext = is_ext; m->known = true; break;
-    case 0x003: memcpy(&m->error, d, 4); break;
+    case 0x003: memcpy(&m->error, d, 8); break;
     case 0x00A: case 0x014: case 0x017: case 0x01C: case 0x01D:
                 parse_pair(m, cmd, d); break;         // 小端 2×32 位
     default:    return;                               // 下行专用 cmd，忽略
@@ -633,7 +633,7 @@ mw_min_pos(1, 1.5f, 0, 0);               // 周期性发送
 | 0x016 | `mw_reboot` | `MWReboot` | |
 | 0x017 | `mw_request(…,MW_CMD_BUS)` | `MWGetBusVoltageCurrent` | `bus_v`、`bus_i` |
 | 0x018 | `mw_clear_errors` | `MWClearErrors` | |
-| 0x019 | `mw_send(…,MW_CMD_LINEAR_COUNT,&cnt,4)` | `MWSetLinearCount` | `int32_t cnt` |
+| 0x019 | `mw_send(…,MW_CMD_MOVE_INC,&disp,4)` | `MWSetLinearCount` | `float disp`（转子侧 turns） |
 | 0x01A | `mw_set_pos_gain` | `MWSetPosGain` | |
 | 0x01B | `mw_set_vel_gain` | `MWSetVelGain` | |
 | 0x01C | `mw_request(…,MW_CMD_TORQUES)` | `MWGetTorques` | `torque_set`、`torque` |
