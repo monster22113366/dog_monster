@@ -2,7 +2,7 @@
  * 本文件属于 App 应用层，借助 mw_can 组织电调协议命令，并通过 Bsp CAN 获取反馈。
  * 对外实现电机初始化和周期状态机；由系统初始化代码及 app_ctrl 定时中断调用。
  * 依赖 app_motor.h、mw_can 协议接口和 bsp_can_snapshot 硬件适配接口。
- * 调试方法：在调试器 Live Watch 中修改 g_app[i].enable、g_app[i].mode、g_app[i].target；g_app[i].mode 取 1~3。
+ * 调试方法：在调试器 Live Watch 中修改 g_motor[i].enable、g_motor[i].mode、g_motor[i].target；g_motor[i].mode 取 1~3。
  * 出故障时在 Live Watch 写 g_motor_kill=1 一键失能。
  * 电调启用轴级看门狗时，本文件在进入闭环前与 WAIT_CL/SWITCH 期间用零力矩帧喂狗；RUN 期间由运动指令喂狗。
  */
@@ -56,7 +56,7 @@ typedef struct {
     uint8_t bus;
     uint8_t node;
 } motor_t;
-/* 控制的电机所在 CAN 总线和节点号；g_app[i] 与 s_ctx[i] 和 motors[i] 一一对应。 */
+/* 控制的电机所在 CAN 总线和节点号；g_motor[i] 与 s_ctx[i] 和 motors[i] 一一对应。 */
 static const motor_t motors[] =
 {
     {0u, 1u},
@@ -80,7 +80,7 @@ static const struct {
              {MW_INPUT_TRAP, -20.0f, 20.0f}};
 _Static_assert(sizeof(modes) / sizeof(modes[0]) == APP_MODE_POS - APP_MODE_TORQUE + 1,
                "modes must match app_mode_t");
-volatile app_state_t g_app[APP_MOTOR_NUM]; /* Live Watch 和上层读写的公开状态。 */
+volatile app_state_t g_motor[APP_MOTOR_NUM]; /* Live Watch 和上层读写的公开状态。 */
 volatile uint8_t g_motor_kill;
 /* 记录器只读取非 volatile 影子数组，不改变电机状态机与 HAL 超时时基。 */
 static float s_motor_target[APP_MOTOR_NUM];
@@ -96,9 +96,9 @@ const sim_vars_t g_motor_vars = {"motor", s_motor_vars, sizeof(s_motor_vars) / s
 /* log_snapshot：发布全部电机本拍目标、阶段与故障，供通用记录器搬运。 */
 static void log_snapshot(void) {
     for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
-        s_motor_target[i] = g_app[i].target;
-        s_motor_phase[i] = (uint8_t)g_app[i].phase;
-        s_motor_fault[i] = (uint8_t)g_app[i].fault;
+        s_motor_target[i] = g_motor[i].target;
+        s_motor_phase[i] = (uint8_t)g_motor[i].phase;
+        s_motor_fault[i] = (uint8_t)g_motor[i].fault;
     }
 }
 
@@ -115,10 +115,10 @@ typedef struct {
     uint8_t need_rearm;     /* 必须先让 enable 回到 0，才能接受下一次 enable=1。 */
     uint8_t fb_index;       /* 下一条轮询反馈查询命令在 cmd[] 中的索引。 */
     uint8_t tick_cnt;       /* 本电机已执行的拍数，用于错开编码器查询 */
-    app_phase_t phase;      /* 内部阶段，结束时同步到对应 g_app[i].phase。 */
-    app_mode_t active_mode; /* 当前电调配置模式，结束时同步到对应 g_app[i].active_mode。 */
+    app_phase_t phase;      /* 内部阶段，结束时同步到对应 g_motor[i].phase。 */
+    app_mode_t active_mode; /* 当前电调配置模式，结束时同步到对应 g_motor[i].active_mode。 */
     app_mode_t pending_mode;/* 模式切换期间等待配置的新模式。 */
-    app_fault_t fault;      /* 内部故障原因，结束时同步到对应 g_app[i].fault。 */
+    app_fault_t fault;      /* 内部故障原因，结束时同步到对应 g_motor[i].fault。 */
 } motor_ctx_t;
 /* 只由 app_motor_init 和 app_motor_tick 直接访问，其余函数通过参数取得。 */
 static motor_ctx_t s_ctx[APP_MOTOR_NUM];
@@ -235,14 +235,14 @@ static void enter_fault(motor_ctx_t *c, app_fault_t fault, uint8_t b, uint8_t n)
  * 说明：系统启动时调用一次；使能需经历先为零再置一的重新使能过程。
  */
 void app_motor_init(void) {
-    memset((void *)g_app, 0, sizeof(g_app));
+    memset((void *)g_motor, 0, sizeof(g_motor));
     memset((void *)s_ctx, 0, sizeof(s_ctx));
     g_motor_kill = 0u;
     s_estop_t = 0u;
     s_estop_on = 0u;
     for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
         /* 默认选力矩模式，这样上电后直接置 enable 不会因为 mode=0 报错。 */
-        g_app[i].mode = APP_MODE_TORQUE;
+        g_motor[i].mode = APP_MODE_TORQUE;
         s_ctx[i].need_rearm = 1u;
         s_ctx[i].tick_cnt = (uint8_t)i;
         s_ctx[i].phase = APP_PH_OFFLINE;
@@ -261,7 +261,7 @@ void app_motor_kill(void) {
 }
 
 /* app_motor_kill_release：清除一键失能标志
- * 说明：只在主循环上下文调用；解除后仍需 enable 先回零再置一。
+ * 说明：只写标志，可由主循环或 TIM6 内的 app_rc 调用；解除后仍需 enable 先回零再置一。
  */
 void app_motor_kill_release(void) {
     g_motor_kill = 0u;
@@ -326,7 +326,7 @@ static void motor_step(motor_ctx_t *c, volatile app_state_t *a, const motor_t *m
             /* 把上次重发时间往前拨一个周期，让刚进入 IDLE 时 keep_idle 立即发一次停机指令。 */
             c->last_idle = now - APP_IDLE_RESEND_MS;
         } else {
-            /* 离线时什么都不发，直接跳到末尾同步对应 g_app[i]。 */
+            /* 离线时什么都不发，直接跳到末尾同步对应 g_motor[i]。 */
             goto finish;
         }
     }
@@ -461,14 +461,14 @@ void app_motor_tick(void) {
         s_estop_on = 0u;
     }
     for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++)
-        motor_step(&s_ctx[i], &g_app[i], &motors[i], now, &cfg_slot);
+        motor_step(&s_ctx[i], &g_motor[i], &motors[i], now, &cfg_slot);
     log_snapshot();
 }
 
 /* g_motor_all_running：仅当八台电机全部处于 RUN 时返回 1。 */
 uint8_t g_motor_all_running(void) {
     for (uint8_t i = 0u; i < APP_MOTOR_NUM; i++) {
-        if (g_app[i].phase != APP_PH_RUN)
+        if (g_motor[i].phase != APP_PH_RUN)
             return 0u;
     }
     return 1u;

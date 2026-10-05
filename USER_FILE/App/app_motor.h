@@ -2,7 +2,7 @@
  * 本文件属于 App 应用层，调用 mw_can 协议层并依赖 Bsp CAN 接口读取反馈。
  * 对外提供电机控制状态、运行阶段、故障定义及初始化和周期调度接口。
  * 系统初始化时由上层调用 app_motor_init，随后由 app_ctrl 周期调用 app_motor_tick。
- * 上层通过 g_app[i] 写入使能、模式和目标，并读取反馈、阶段及故障状态；g_app[i].mode 取 1~3。
+ * 上层通过 g_motor[i] 写入使能、模式和目标，并读取反馈、阶段及故障状态；g_motor[i].mode 取 1~3。
  */
 #ifndef APP_MOTOR_H
 #define APP_MOTOR_H
@@ -53,7 +53,7 @@ typedef struct {
     volatile mw_motor_t fb;        /* 输出：协议层整理的最新反馈；状态机写，调试器或上层读。 */
     volatile app_fault_t fault;    /* 输出：最近故障原因；状态机写，调试器或上层读。 */
 } app_state_t;
-extern volatile app_state_t g_app[APP_MOTOR_NUM];
+extern volatile app_state_t g_motor[APP_MOTOR_NUM];
 extern const sim_vars_t g_motor_vars;
 /* 输入：1 = 一键失能（调试器 Live Watch 可直接写），0 = 解除；解除后需 enable 先回 0 再置 1 才会重新使能。 */
 extern volatile uint8_t g_motor_kill;
@@ -66,7 +66,7 @@ void app_motor_init(void);
  */
 void app_motor_kill(void);
 /* app_motor_kill_release：清除 g_motor_kill
- * 说明：只在主循环上下文调用。
+ * 说明：只写标志；app_rc 在 TIM6 中先于 app_motor_tick 调用，主循环也可调用。
  */
 void app_motor_kill_release(void);
 /* app_motor_tick：采样反馈并推进全部电机控制状态机

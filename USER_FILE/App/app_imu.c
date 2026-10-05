@@ -15,9 +15,11 @@
 #define APP_IMU_TIMEOUT_MS 20u
 #endif
 
-/* 芯片系 -> 机体系旋转矩阵（行优先）。MC02 丝印 +X 指向 USB/USART2-485 一侧、
- * +Y 指向 CAN1/CAN2 一侧、+Z 朝元件面；用户安装为 CAN 侧朝狗左、元件面朝上、
- * USB 侧朝狗头，因此芯片系即机体系；若安装改变，按此修改矩阵。 */
+/* IMU_MOUNT为芯片系 -> 机体系映射矩阵（行优先）。
+ * USB 侧朝狗头，为+X
+ * CAN1/CAN2 侧朝狗左，为+Y
+ * 板子带stm32的那一面朝天空，为+Z
+ 此方向的芯片系即机体系；若安装改变，按此修改矩阵。 */
 static const float IMU_MOUNT[3][3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
 
 /* 卡尔曼参数取 SIL 验证值；顺序：q_ang, q_bias, r, acc_gate。 */

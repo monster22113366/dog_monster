@@ -1,6 +1,6 @@
 /*
  * 本文件属于 App 应用层，组合 PID、腿运动学、VMC 和步态组件实现四足整机控制。
- * 仅通过 g_app[] 读取转子位置、速度和电机阶段，并写入力矩模式、使能和目标。
+ * 仅通过 g_motor[] 读取转子位置、速度和电机阶段，并写入力矩模式、使能和目标。
  * 通过 app_imu.h 的 g_imu 读取机身姿态，站立渐变结束后及小跑中按增益修正足端高度。
  * 调试参数及观测量集中在 g_dog；其余跨拍状态集中在 s_dog，组件不访问硬件。
  * 依赖 app_ctrl 控制时基及 app_log 描述符接口。
@@ -164,6 +164,14 @@ static struct {
     float att_i[2];            /* 姿态积分 {roll, pitch}，rad·s。 */
 } s_dog;
 
+/* app_dog_trot_phase：复用整机小跑时钟，LF/RB 同相，RF/LB 相差半周期。 */
+float app_dog_trot_phase(uint8_t leg) {
+    if (g_dog.mode != DOG_TROT || leg >= 4u)
+        return 0.75f;
+    float phase = s_dog.trot_clock + ((leg == 0u || leg == 3u) ? 0.0f : 0.5f);
+    return phase - floorf(phase);
+}
+
 /* 单拍腿系反馈，不保存跨拍历史。 
  * q[2] = {qh, qk}，是关节角
  * p[2] = {x, z}，是足端位置
@@ -303,8 +311,8 @@ void app_dog_tick(void) {
     leg_feedback_t state[4] = {0};
     uint8_t online = 1u, running = 1u, motor_fault = 0u;
     for (uint8_t i = 0u; i < 8u; i++) {
-        memcpy(&fb[i], (const void *)&g_app[i].fb, sizeof(fb[i]));
-        const app_phase_t phase = g_app[i].phase;
+        memcpy(&fb[i], (const void *)&g_motor[i].fb, sizeof(fb[i]));
+        const app_phase_t phase = g_motor[i].phase;
         if (phase == APP_PH_OFFLINE)
             online = 0u;
         if (phase != APP_PH_RUN)
@@ -381,9 +389,9 @@ void app_dog_tick(void) {
                            (s_dog.mode == DOG_STAND && s_dog.ramp_time >= DOG_STAND_RAMP_S)), dt, dz);
     for (uint8_t i = 0u; i < 8u; i++) {
         if (s_dog.mode != DOG_PASSIVE)
-            g_app[i].mode = APP_MODE_TORQUE;
-        g_app[i].enable = s_dog.mode != DOG_PASSIVE;
-        g_app[i].target = 0.0f;
+            g_motor[i].mode = APP_MODE_TORQUE;
+        g_motor[i].enable = s_dog.mode != DOG_PASSIVE;
+        g_motor[i].target = 0.0f;
     }
     if (active && s_dog.mode == DOG_TROT) {
         const float step = DOG_STRIDE_RATE * dt;
@@ -443,8 +451,8 @@ void app_dog_tick(void) {
             g_dog.p_ref[i][j] = j == 0u ? p_ref[j] * legs[i].x_sign : p_ref[j];
         }
         if (active) {
-            g_app[legs[i].hip].target = legs[i].s_hip * tau[0] / DOG_TORQUE_RATIO;
-            g_app[legs[i].knee].target = legs[i].s_knee * tau[1] / DOG_TORQUE_RATIO;
+            g_motor[legs[i].hip].target = legs[i].s_hip * tau[0] / DOG_TORQUE_RATIO;
+            g_motor[legs[i].knee].target = legs[i].s_knee * tau[1] / DOG_TORQUE_RATIO;
         }
     }
     if (active && s_dog.mode == DOG_STAND) {

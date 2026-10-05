@@ -4,13 +4,15 @@
  */
 #include "app_scheduler.h"
 #include "app_ctrl.h"
+#include "app_wheel.h"
+#include "bsp_can_fd.h"
 
 
 
 /********** 全局变量 **********/
 static uint8_t task_num;
-/* 当前无慢任务；控制链见 app_ctrl。GNU 空数组用 __extension__ 避免 pedantic 警告。 */
-__extension__ static task_t tasks[] = {};
+/* 空载轮电机调试只在主循环慢任务执行，默认关闭。 */
+static task_t tasks[] = {{app_wheel_bringup_tick, 2u, 0}};
 /********** 全局变量 **********/
 
 
@@ -22,7 +24,9 @@ __extension__ static task_t tasks[] = {};
  */
 void task_init(void)
 {
-    task_num = 0u;
+    bsp_can_fd_init(); /* main 的 bsp_can_init 之后、控制链启动之前。 */
+    app_wheel_init();
+    task_num = (uint8_t)(sizeof(tasks) / sizeof(tasks[0]));
     app_ctrl_init();
     app_ctrl_start();
 }

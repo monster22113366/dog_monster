@@ -5,6 +5,7 @@
  */
 #include "app_log.h"
 #include "app_imu.h"
+#include "app_rc.h"
 #include "app_dog.h"
 #include "app_motor.h"
 #include "app_ctrl.h"
@@ -30,6 +31,7 @@ volatile app_log_debug_t g_log;
 
 static const sim_vars_t *const s_groups[] = {
     &g_imu_vars, 
+    &g_rc_vars,
     &g_dog_vars, 
     &g_motor_vars, 
     &g_ctrl_vars,

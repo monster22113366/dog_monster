@@ -48,11 +48,16 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 set(USER_SOURCES
     USER_FILE/Bsp/bsp_can.c
+    USER_FILE/Bsp/bsp_can_fd.c
     USER_FILE/Bsp/bsp_imu.c
     USER_FILE/Bsp/bsp_tim.c
+    USER_FILE/Bsp/bsp_sbus.c
     USER_FILE/App/app_motor.c
+    USER_FILE/App/app_motorevo.c
+    USER_FILE/App/app_wheel.c
     USER_FILE/App/app_dog.c
     USER_FILE/App/app_imu.c
+    USER_FILE/App/app_rc.c
     USER_FILE/App/app_ctrl.c
     USER_FILE/App/app_log.c
     USER_FILE/App/app_scheduler.c
@@ -61,7 +66,10 @@ set(USER_SOURCES
     USER_FILE/Componnet/vmc/vmc.c
     USER_FILE/Componnet/gait/gait.c
     USER_FILE/Componnet/att/att_est.c
+    USER_FILE/Componnet/sbus/sbus.c
     USER_FILE/Componnet/motor_Communication_Protocol/mw_can.c
+    USER_FILE/Componnet/motor_Communication_Protocol/motorevo_can.c
+    USER_FILE/Componnet/wheel/wheel_mix.c
 )
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${USER_SOURCES})
 
@@ -77,7 +85,9 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     USER_FILE/Componnet/vmc
     USER_FILE/Componnet/gait
     USER_FILE/Componnet/att
+    USER_FILE/Componnet/sbus
     USER_FILE/Componnet/motor_Communication_Protocol
+    USER_FILE/Componnet/wheel
 )
 
 # Add project symbols (macros)

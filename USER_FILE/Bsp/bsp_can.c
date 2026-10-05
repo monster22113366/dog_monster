@@ -1,10 +1,12 @@
 /*
  * 本文件实现 Bsp 硬件层 CAN 驱动适配，为 mw_can 协议层收发帧并缓存节点状态。
  * 对外实现总线初始化、原子反馈快照和统计数据查询接口。
+ * FDCAN3（Motorevo 轮电机）由 bsp_can_fd.c 处理，本文件仅保留 HAL 回调分发。
  * 由系统启动流程调用初始化；HAL 在接收或错误中断中调用本文件的回调。
  * 依赖 STM32 HAL FDCAN、mw_can 的接收解析和发送回调接口。
  */
 #include "bsp_can.h"
+#include "bsp_can_fd.h"
 #include "main.h"
 #include <string.h>
 
@@ -118,6 +120,10 @@ const bsp_can_stats_t *bsp_can_stats(uint8_t bus) {
  * 说明：HAL 在中断上下文调用；循环读取直至 FIFO 空，避免一次中断只取一帧造成积压。DataLength 与 FDCAN_DLC_BYTES_8 比较，因为 HAL 字段保存的是 DLC 编码值而非字节数。只从心跳和编码器帧学习节点帧类型，避免其他命令标识被误认为节点类型证据。
  */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *handle, uint32_t flags) {
+    if (handle == &hfdcan3) {
+        bsp_can_fd_rx(handle);
+        return;
+    }
     FDCAN_RxHeaderTypeDef header;
     uint8_t data[8];
     uint8_t bus = bus_of(handle);
@@ -144,6 +150,10 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *handle, uint32_t flags) {
  * 说明：HAL 在错误状态回调中调用。bus-off 表示发送/接收错误累计过多，控制器为避免继续干扰总线而自行退出；硬件已置位 INIT，清除 INIT 位即可请求控制器重新加入总线。
  */
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *handle, uint32_t error) {
+    if (handle == &hfdcan3) {
+        bsp_can_fd_on_error(handle, error);
+        return;
+    }
     uint8_t bus = bus_of(handle);
     if (bus < BSP_CAN_BUS_NUM && (error & FDCAN_IT_BUS_OFF) != 0u) {
         s_stats[bus].bus_off++;

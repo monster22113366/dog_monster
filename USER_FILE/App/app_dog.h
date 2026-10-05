@@ -1,6 +1,6 @@
 /*
  * 本文件属于 App 应用层，定义四足整机的被动、保持、站立和对角小跑控制接口。
- * 电机接口为 app_motor.h 的 g_app[]，姿态反馈为 app_imu.h 的 g_imu；依赖 <stdint.h> 与 app_log.h。
+ * 电机接口为 app_motor.h 的 g_motor[]，姿态反馈为 app_imu.h 的 g_imu；依赖 <stdint.h> 与 app_log.h。
  * app_ctrl 依次调用 IMU、整机、电机和记录器任务，每拍 2 ms。
  * 腿下标：0 LF 左前、1 RF 右前、2 LB 左后、3 RB 右后；关节下标：0 髋、1 膝。
  * 机体系以各腿髋部为原点，+x 向前、+z 向下；四条腿的腿系 x 均与机体系 x 同向（左右腿机械镜像）。
@@ -72,5 +72,8 @@ void app_dog_init(void);
  * 说明：每 APP_DOG_PERIOD_MS 调用；控制节拍毫秒差换算为秒，并限幅到 [0.001, 0.02]。
  */
 void app_dog_tick(void);
+
+/* app_dog_trot_phase：只读 LF/RF/LB/RB 当前相位 [0,1)，非 TROT 返回支撑相位 0.75。 */
+float app_dog_trot_phase(uint8_t leg);
 
 #endif

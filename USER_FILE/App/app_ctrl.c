@@ -1,10 +1,11 @@
 /*
  * 本文件属于 App 应用层，组织 TIM6 驱动的 500 Hz 控制链。
- * 依赖 Bsp 定时器接口及 IMU、整机、电机、通用记录器任务，不直接访问硬件。
+ * 依赖 Bsp 定时器接口及 IMU、遥控、整机、电机、通用记录器任务，不直接访问硬件。
  * 各任务只在 TIM6 中断中执行；初始化中的硬件延时在启动定时器前完成。
  */
 #include "app_ctrl.h"
 #include "app_imu.h"
+#include "app_rc.h"
 #include "app_dog.h"
 #include "app_motor.h"
 #include "bsp_tim.h"
@@ -17,7 +18,9 @@ typedef struct {
 
 static const ctrl_task_t tasks[] = {
     {app_imu_tick, 1u},
+    {app_rc_tick, 5u},
     {app_dog_tick, 1u},
+    /* {app_wheel_tick, 1u}, 轮电机：待 Bsp FDCAN3 接入并空载验证后启用 */
     {app_motor_tick, 1u},
     {app_log_tick, 1u},
 };
@@ -58,6 +61,7 @@ void app_ctrl_init(void) {
     app_imu_init();
     app_dog_init();
     app_motor_init();
+    app_rc_init();
     app_log_init();
 }
 
