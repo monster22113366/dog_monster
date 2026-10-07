@@ -48,14 +48,13 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 set(USER_SOURCES
     USER_FILE/Bsp/bsp_can.c
-    USER_FILE/Bsp/bsp_can_fd.c
     USER_FILE/Bsp/bsp_imu.c
     USER_FILE/Bsp/bsp_tim.c
     USER_FILE/Bsp/bsp_sbus.c
-    USER_FILE/App/app_motor.c
-    USER_FILE/App/app_motorevo.c
-    USER_FILE/App/app_wheel.c
-    USER_FILE/App/app_dog.c
+    USER_FILE/App/app_motorSHS.c
+    USER_FILE/App/app_motorQZB.c
+    USER_FILE/App/app_legs.c
+    USER_FILE/App/app_chassis.c
     USER_FILE/App/app_imu.c
     USER_FILE/App/app_rc.c
     USER_FILE/App/app_ctrl.c
@@ -67,8 +66,8 @@ set(USER_SOURCES
     USER_FILE/Componnet/gait/gait.c
     USER_FILE/Componnet/att/att_est.c
     USER_FILE/Componnet/sbus/sbus.c
-    USER_FILE/Componnet/motor_Communication_Protocol/mw_can.c
-    USER_FILE/Componnet/motor_Communication_Protocol/motorevo_can.c
+    USER_FILE/Componnet/motor_Communication_Protocol/mw_canSHS.c
+    USER_FILE/Componnet/motor_Communication_Protocol/mw_canQZB.c
     USER_FILE/Componnet/wheel/wheel_mix.c
 )
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${USER_SOURCES})
@@ -92,7 +91,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    MW_BUS_NUM=2
+    MWSHS_BUS_NUM=2
 )
 
 # Add linked libraries

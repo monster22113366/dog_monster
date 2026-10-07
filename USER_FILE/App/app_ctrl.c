@@ -6,8 +6,9 @@
 #include "app_ctrl.h"
 #include "app_imu.h"
 #include "app_rc.h"
-#include "app_dog.h"
-#include "app_motor.h"
+#include "app_legs.h"
+#include "app_chassis.h"
+#include "app_motorSHS.h"
 #include "bsp_tim.h"
 #include <string.h>
 
@@ -19,9 +20,9 @@ typedef struct {
 static const ctrl_task_t tasks[] = {
     {app_imu_tick, 1u},
     {app_rc_tick, 5u},
-    {app_dog_tick, 1u},
-    /* {app_wheel_tick, 1u}, 轮电机：待 Bsp FDCAN3 接入并空载验证后启用 */
-    {app_motor_tick, 1u},
+    {app_legs_tick, 1u},
+    {app_chassis_tick, 1u},
+    {app_motorSHS_tick, 1u},
     {app_log_tick, 1u},
 };
 _Static_assert(sizeof(tasks) / sizeof(tasks[0]) == APP_CTRL_TASK_NUM,
@@ -59,8 +60,9 @@ void app_ctrl_init(void) {
     s_ctrl_tick_u16 = 0u;
     memset(s_ctrl_task_us, 0, sizeof(s_ctrl_task_us));
     app_imu_init();
-    app_dog_init();
-    app_motor_init();
+    app_legs_init();
+    app_chassis_init();
+    /* 腿/轮电机已在 app_can_attach() 中于 CAN 启动前初始化，这里不得重复。 */
     app_rc_init();
     app_log_init();
 }

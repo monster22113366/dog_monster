@@ -27,4 +27,7 @@ float gait_s5(float s);
  */
 void gait_trot_foot(const gait_param_t *g, float phase, float p[2]);
 
+/* 目标先限幅，再按非负步长靠拢；无效参数或非有限目标保持当前值。 */
+float gait_slew(float cur, float target, float step, float lo, float hi);
+
 #endif

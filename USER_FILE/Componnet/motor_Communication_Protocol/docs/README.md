@@ -5,7 +5,7 @@
 - 看懂总线上每一帧的含义；
 - 不依赖任何 SDK，自己写出发送和接收函数。
 
-**事实来源**：本目录的 `mw_can.h` / `mw_can.c`（已验证的精简实现）、厂商 SDK `MWMotor.h` / `MWMotor.c`，以及参考工程 26Initial-RC-dog 的实测结论。代码里找不到依据的内容，统一标注 **【需向厂商确认】**。
+**事实来源**：本目录的 `mw_canSHS.h` / `mw_canSHS.c`（已验证的精简实现）、厂商 SDK `MWMotor.h` / `MWMotor.c`，以及参考工程 26Initial-RC-dog 的实测结论。代码里找不到依据的内容，统一标注 **【需向厂商确认】**。
 
 ---
 
@@ -21,7 +21,7 @@
 8. [上电与停机流程](#8-上电与停机流程)
 9. [帧示例（逐字节）](#9-帧示例逐字节)
 10. [从零重写收发函数](#10-从零重写收发函数)
-11. [与 mw_can.h/.c 的对应关系](#11-与-mw_canhc-的对应关系)
+11. [与 mw_canSHS.h/.c 的对应关系](#11-与-mw_canshshc-的对应关系)
 12. [参考链接](#12-参考链接)
 
 ---
@@ -58,7 +58,7 @@
 | 项目 | 取值 |
 |---|---|
 | 协议 | 经典 CAN 2.0，**不是 CAN FD** |
-| DLC | **固定为 8**。下行帧不足 8 字节时补 0；接收时 DLC≠8 的帧直接丢弃（`mw_recv` 就是这样做的） |
+| DLC | **固定为 8**。下行帧不足 8 字节时补 0；接收时 DLC≠8 的帧直接丢弃（`mwSHS_recv` 就是这样做的） |
 | 波特率 | **以电调配置为准**。参考工程用的是 1 Mbps：FDCAN 时钟 160 MHz，prescaler=4，位时间 = 1（同步段）+ 31（TSEG1）+ 8（TSEG2）= 40 tq，即 160 MHz / 4 / 40 = 1 Mbps，采样点 (1+31)/40 = 80% |
 | 帧类型 | **可能是标准帧，也可能是扩展帧**（参考工程实测两种都遇到过），但 ID 数值都 ≤ 0x7FF |
 | 远程帧 RTR | 不使用。查询请求是 8 字节全 0 的**数据帧**（见 [§5.2](#52-查询请求的形式)） |
@@ -69,7 +69,7 @@
 2. 收到该电机的心跳（0x001）或编码器回包（0x009）后，记下它用的帧类型（IDE 位），之后只发这一种。
 3. 接收过滤器要**同时放行标准帧和扩展帧**。扩展帧取 `ExtId`，其数值 ≤ 0x7FF，按 11 位 ID 同样解析。
 
-> 注意：`mw_can.h` 顶部的使用示例只放行了 `CAN_ID_STD`。如果你的电机用扩展帧，要在应用层把 `ExtId`（≤0x7FF）也传给 `mw_recv`。帧类型由你的发送回调决定，`mw_can` 本身不关心。
+> 注意：`mw_canSHS.h` 顶部的使用示例只放行了 `CAN_ID_STD`。如果你的电机用扩展帧，要在应用层把 `ExtId`（≤0x7FF）也传给 `mwSHS_recv`。帧类型由你的发送回调决定，`mw_canSHS` 本身不关心。
 
 ---
 
@@ -178,7 +178,7 @@ cmd_id  = id & 0x1F;
 | 0x012 | 梯形轨迹加减速 Set_Traj_Accel_Limits | 下行 | f32 accel_limit | f32 decel_limit | turns/s²（由 turns/s 推出）【需向厂商确认】 |
 | 0x013 | 梯形轨迹惯量 Set_Traj_Inertia | 下行 | f32 inertia | 补 0 | 单位【需向厂商确认】 |
 | 0x014 | 电流 Get_Iq | 请求-应答 | 回复：f32 iq_setpoint | 回复：f32 iq_measured | A |
-| 0x015 | 无感估计 Get_Sensorless_Estimates | — | — | — | SDK 头文件里声明了，但 .c 里没有实现，`mw_can` 也不支持【需向厂商确认】 |
+| 0x015 | 无感估计 Get_Sensorless_Estimates | — | — | — | SDK 头文件里声明了，但 .c 里没有实现，`mw_canSHS` 也不支持【需向厂商确认】 |
 | 0x016 | 重启 Reboot | 下行 | 全 0 | 全 0 | — |
 | 0x017 | 母线电压电流 Get_Bus_Voltage_Current | 请求-应答 | 回复：f32 bus_voltage | 回复：f32 bus_current | V；A |
 | 0x018 | 清错误 Clear_Errors | 下行 | 全 0 | 全 0 | — |
@@ -208,7 +208,7 @@ cmd_id  = id & 0x1F;
 - SDK 的行为：读请求用 0x004 发，写请求用 0x005 发，回复在 0x004 上解析（B0 opcode、B1~B2 id、B4~B7 data）。
 - data 是 int32 还是 float，取决于 endpoint，回复里没有类型字段。SDK 的做法是在本地记住请求时的类型。
 - endpoint id 表需要到厂商官网下载 JSON：https://www.cyberbeast.cn/filedownload/837298
-- 以上 SDO 细节（写操作是否有回复、回复具体用哪个 cmd 等）**【需向厂商确认】**。`mw_can` 不解析 SDO 回包，需要时用 `mw_send` 自己组帧。
+- 以上 SDO 细节（写操作是否有回复、回复具体用哪个 cmd 等）**【需向厂商确认】**。`mw_canSHS` 不解析 SDO 回包，需要时用 `mwSHS_send` 自己组帧。
 
 ---
 
@@ -234,7 +234,7 @@ cmd_id  = id & 0x1F;
 
 ### 6.2 轴状态（0x007）
 
-状态值（SDK 中的 `MW_MOTER_STATE`，`mw_can.h` 中的 `mw_state_t`）：
+状态值（SDK 中的 `MWSHS_MOTER_STATE`，`mw_canSHS.h` 中的 `mwSHS_state_t`）：
 
 | 值 | 名称 | 含义（SDK 注释） |
 |---|---|---|
@@ -294,7 +294,7 @@ cmd_id  = id & 0x1F;
 **位置（0x00C），配 3+5 梯形轨迹或 3+1 直接**
 
 ```c
-mw_pos(bus, node, 1.5f /*turns*/, 0 /*vel_ff ×0.001 turns/s*/, 0 /*tq_ff ×0.001 Nm*/);
+mwSHS_pos(bus, node, 1.5f /*turns*/, 0 /*vel_ff ×0.001 turns/s*/, 0 /*tq_ff ×0.001 Nm*/);
 ```
 
 - 使用梯形轨迹时，事先用 0x011（限速）、0x012（加减速）、0x013（惯量）设置轨迹参数，并用 0x00F 设置限速、限流。
@@ -303,13 +303,13 @@ mw_pos(bus, node, 1.5f /*turns*/, 0 /*vel_ff ×0.001 turns/s*/, 0 /*tq_ff ×0.00
 **速度（0x00D），配 2+1 或 2+2**
 
 ```c
-mw_vel(bus, node, 2.0f /*turns/s*/, 0.0f /*tq_ff Nm*/);
+mwSHS_vel(bus, node, 2.0f /*turns/s*/, 0.0f /*tq_ff Nm*/);
 ```
 
 **力矩（0x00E），配 1+1 或 1+6**
 
 ```c
-mw_torque(bus, node, 1.0f /*Nm*/);
+mwSHS_torque(bus, node, 1.0f /*Nm*/);
 ```
 
 所有运动指令都要**周期性发送**（例如在固定周期的控制任务里）。电调端是否有指令超时保护【需向厂商确认】。
@@ -396,7 +396,7 @@ void on_can_rx(uint8_t bus, bool is_ext, uint32_t raw_id, const uint8_t d[8], ui
 ### 7.4 在线检测：心跳超时
 
 - 以心跳为准：`now − last_heartbeat_ms > 超时阈值` 即判定离线。阈值建议取心跳周期的 3~5 倍。心跳周期由电调配置决定，不确定时先实测。
-- `mw_can` 没有时间戳，只提供 `rx_count`（每成功解析一帧加 1，所有 cmd 共用）。应用层可以周期性检查 `rx_count` 是否变化：连续 N 个周期不变就判定离线。
+- `mw_canSHS` 没有时间戳，只提供 `rx_count`（每成功解析一帧加 1，所有 cmd 共用）。应用层可以周期性检查 `rx_count` 是否变化：连续 N 个周期不变就判定离线。
 - 离线后建议停止发送运动指令。重新上线后按 [§8](#8-上电与停机流程) 重新走一遍初始化。
 
 ---
@@ -434,9 +434,9 @@ void on_can_rx(uint8_t bus, bool is_ext, uint32_t raw_id, const uint8_t d[8], ui
 
 ## 9. 帧示例（逐字节）
 
-以下所有字节都由本目录的 `mw_can.c` 实际编译运行得到（gcc，x86 小端，`sizeof(float)=4`），不是手算的。格式：`ID  [DLC]  B0 … B7`。
+以下所有字节都由本目录的 `mw_canSHS.c` 实际编译运行得到（gcc，x86 小端，`sizeof(float)=4`），不是手算的。格式：`ID  [DLC]  B0 … B7`。
 
-### 9.1 node1 位置 1.5 turns（`mw_pos(0,1,1.5f,0,0)`）
+### 9.1 node1 位置 1.5 turns（`mwSHS_pos(0,1,1.5f,0,0)`）
 
 ```
 0x02C  [8]  00 00 C0 3F 00 00 00 00
@@ -450,7 +450,7 @@ void on_can_rx(uint8_t bus, bool is_ext, uint32_t raw_id, const uint8_t d[8], ui
 
 ID：(1<<5)|0x0C = 0x02C。
 
-### 9.2 node1 速度 2.0 turns/s，前馈 0（`mw_vel(0,1,2.0f,0.0f)`）
+### 9.2 node1 速度 2.0 turns/s，前馈 0（`mwSHS_vel(0,1,2.0f,0.0f)`）
 
 ```
 0x02D  [8]  00 00 00 40 00 00 00 00
@@ -458,7 +458,7 @@ ID：(1<<5)|0x0C = 0x02C。
 
 B0~B3 = f32 2.0（0x40000000）；B4~B7 = f32 0.0。
 
-### 9.3 node1 设状态 CLOSED_LOOP（`mw_set_state(0,1,8)`）
+### 9.3 node1 设状态 CLOSED_LOOP（`mwSHS_set_state(0,1,8)`）
 
 ```
 0x027  [8]  08 00 00 00 00 00 00 00
@@ -466,7 +466,7 @@ B0~B3 = f32 2.0（0x40000000）；B4~B7 = f32 0.0。
 
 B0~B3 = u32 8；其余补 0。（设 IDLE：`0x027  [8]  01 00 00 00 00 00 00 00`）
 
-### 9.4 node1 设模式：位置 + 梯形轨迹（`mw_set_mode(0,1,3,5)`）
+### 9.4 node1 设模式：位置 + 梯形轨迹（`mwSHS_set_mode(0,1,3,5)`）
 
 ```
 0x02B  [8]  03 00 00 00 05 00 00 00
@@ -491,7 +491,7 @@ ID 解析：0x041 >> 5 = 2（node2）；0x041 & 0x1F = 0x01（心跳）。
 | B6 | 00 | 未使用 |
 | B7 | 2A | life = 42 |
 
-把这帧喂给 `mw_recv` 后，`mw_get(0,2)` 得到：`axis_error=0 state=8 motor_err=0 encoder_err=0 controller_err=0 system_err=0 traj_done=1 life=42 rx_count=1`。
+把这帧喂给 `mwSHS_recv` 后，`mwSHS_get(0,2)` 得到：`axis_error=0 state=8 motor_err=0 encoder_err=0 controller_err=0 system_err=0 traj_done=1 life=42 rx_count=1`。
 
 ### 9.6 node1 编码器回包：pos=1.5，vel=−0.5
 
@@ -504,16 +504,16 @@ ID 解析：0x041 >> 5 = 2（node2）；0x041 & 0x1F = 0x01（心跳）。
 | B0~B3 | `00 00 C0 3F` | f32 0x3FC00000 = 1.5 turns |
 | B4~B7 | `00 00 00 BF` | f32 0xBF000000 = −0.5 turns/s |
 
-喂给 `mw_recv` 后，`mw_get(0,1)` 得到 `pos=1.5 vel=-0.5`。对应的查询请求是 `0x029  [8]  00 00 00 00 00 00 00 00`，与回包同一个 ID。
+喂给 `mwSHS_recv` 后，`mwSHS_get(0,1)` 得到 `pos=1.5 vel=-0.5`。对应的查询请求是 `0x029  [8]  00 00 00 00 00 00 00 00`，与回包同一个 ID。
 
 ### 9.7 补充示例
 
 | 用途 | 调用 | 帧 |
 |---|---|---|
-| 清错误 | `mw_clear_errors(0,1)` | `0x038  [8]  00 00 00 00 00 00 00 00` |
-| 急停 | `mw_estop(0,1)` | `0x022  [8]  00 00 00 00 00 00 00 00` |
-| 限速 10 turns/s、限流 20 A | `mw_set_limits(0,1,10,20)` | `0x02F  [8]  00 00 20 41 00 00 A0 41` |
-| 力矩 1.0 Nm | `mw_torque(0,1,1.0f)` | `0x02E  [8]  00 00 80 3F 00 00 00 00` |
+| 清错误 | `mwSHS_clear_errors(0,1)` | `0x038  [8]  00 00 00 00 00 00 00 00` |
+| 急停 | `mwSHS_estop(0,1)` | `0x022  [8]  00 00 00 00 00 00 00 00` |
+| 限速 10 turns/s、限流 20 A | `mwSHS_set_limits(0,1,10,20)` | `0x02F  [8]  00 00 20 41 00 00 A0 41` |
+| 力矩 1.0 Nm | `mwSHS_torque(0,1,1.0f)` | `0x02E  [8]  00 00 80 3F 00 00 00 00` |
 
 ---
 
@@ -524,7 +524,7 @@ ID 解析：0x041 >> 5 = 2（node2）；0x041 & 0x1F = 0x01（心跳）。
 风格仿照 C610 那种"一发一收"：发送端按 cmd 组 8 字节，接收端在一个函数里按 cmd 分发。假设单总线、MCU 为小端、float 为 32 位 IEEE-754。
 
 ```c
-/* mw_min.c —— MW 电调最小收发骨架（单总线，小端 MCU） */
+/* mwSHS_min.c —— MW 电调最小收发骨架（单总线，小端 MCU） */
 #include <stdint.h>
 #include <string.h>
 
@@ -535,24 +535,24 @@ typedef struct {
     uint32_t axis_error; uint8_t state, flags, life;  /* 0x001 心跳，flags = B5 原值 */
     float pos, vel;                                   /* 0x009，turns / turns/s */
     uint32_t rx_cnt;                                  /* 每解析一帧 +1，用于在线检测 */
-} mw_min_t;
-static mw_min_t mt[64];
+} mwSHS_min_t;
+static mwSHS_min_t mt[64];
 
-const mw_min_t *mw_min_get(uint8_t node) { return &mt[node & 0x3F]; }
+const mwSHS_min_t *mwSHS_min_get(uint8_t node) { return &mt[node & 0x3F]; }
 
 static void tx(uint8_t node, uint8_t cmd, const uint8_t d[8])
 { can_send((uint16_t)((node & 0x3F) << 5 | (cmd & 0x1F)), d); }
 
 /* 两个 32 位字段：0x007(state,0) 0x00B(ctrl,input) 0x00D 0x00E 0x00F…；a/b 可传 &u32 或 &f32 */
-void mw_min_2x32(uint8_t node, uint8_t cmd, const void *a, const void *b)
+void mwSHS_min_2x32(uint8_t node, uint8_t cmd, const void *a, const void *b)
 { uint8_t d[8] = {0}; if (a) memcpy(d, a, 4); if (b) memcpy(d + 4, b, 4); tx(node, cmd, d); }
 
-void mw_min_pos(uint8_t node, float pos, int16_t vff, int16_t tff)   /* 0x00C */
+void mwSHS_min_pos(uint8_t node, float pos, int16_t vff, int16_t tff)   /* 0x00C */
 { uint8_t d[8]; memcpy(d, &pos, 4); memcpy(d + 4, &vff, 2); memcpy(d + 6, &tff, 2); tx(node, 0x0C, d); }
 
-void mw_min_rx(uint16_t id, const uint8_t d[8], uint8_t dlc)   /* 在 CAN 接收回调里调用 */
+void mwSHS_min_rx(uint16_t id, const uint8_t d[8], uint8_t dlc)   /* 在 CAN 接收回调里调用 */
 {
-    mw_min_t *m;
+    mwSHS_min_t *m;
     if (dlc != 8 || id > 0x7FF) return;
     m = &mt[id >> 5];
     switch (id & 0x1F) {
@@ -568,15 +568,15 @@ void mw_min_rx(uint16_t id, const uint8_t d[8], uint8_t dlc)   /* 在 CAN 接收
 
 ```c
 uint32_t st = 8, ctrl = 3, in = 5; float vl = 10, il = 20;
-mw_min_2x32(1, 0x18, NULL, NULL);        // 清错误
-mw_min_2x32(1, 0x0B, &ctrl, &in);        // 位置 + 梯形
-mw_min_2x32(1, 0x0F, &vl, &il);          // 限速 10 turns/s，限流 20 A
-mw_min_2x32(1, 0x07, &st, NULL);         // CLOSED_LOOP
-/* 等 mw_min_get(1)->state == 8 */
-mw_min_pos(1, 1.5f, 0, 0);               // 周期性发送
+mwSHS_min_2x32(1, 0x18, NULL, NULL);        // 清错误
+mwSHS_min_2x32(1, 0x0B, &ctrl, &in);        // 位置 + 梯形
+mwSHS_min_2x32(1, 0x0F, &vl, &il);          // 限速 10 turns/s，限流 20 A
+mwSHS_min_2x32(1, 0x07, &st, NULL);         // CLOSED_LOOP
+/* 等 mwSHS_min_get(1)->state == 8 */
+mwSHS_min_pos(1, 1.5f, 0, 0);               // 周期性发送
 ```
 
-这段骨架已与 `mw_can.c` 对拍：[§9](#9-帧示例逐字节) 中的所有下行帧逐字节一致，心跳、编码器回包的解析结果也一致。其余请求-应答型回包（0x003/0x00A/0x014/0x017/0x01C/0x01D）照 `case 0x09` 的写法加上即可。
+这段骨架已与 `mw_canSHS.c` 对拍：[§9](#9-帧示例逐字节) 中的所有下行帧逐字节一致，心跳、编码器回包的解析结果也一致。其余请求-应答型回包（0x003/0x00A/0x014/0x017/0x01C/0x01D）照 `case 0x09` 的写法加上即可。
 
 ### 10.2 自检清单
 
@@ -594,59 +594,59 @@ mw_min_pos(1, 1.5f, 0, 0);               // 周期性发送
 
 ### 10.3 重写时的坑
 
-1. **原 SDK 发送回调的 canId 类型是 `uint8_t`**（`typedef void (*MotorSender)(uint8_t busId, uint8_t canId, …)`）。node≥8 时 `(node<<5)|cmd` ≥ 0x100，ID 被截断，帧会发给错误的电机或发成错误的命令。重写时用 `uint16_t`（`mw_can` 的 `mw_tx_fn` 已经改成 `uint16_t`）。
+1. **原 SDK 发送回调的 canId 类型是 `uint8_t`**（`typedef void (*MotorSender)(uint8_t busId, uint8_t canId, …)`）。node≥8 时 `(node<<5)|cmd` ≥ 0x100，ID 被截断，帧会发给错误的电机或发成错误的命令。重写时用 `uint16_t`（`mw_canSHS` 的 `mwSHS_tx_fn` 已经改成 `uint16_t`）。
 2. **帧类型可能是标准帧，也可能是扩展帧**。只发、只收其中一种，就可能"电机不理你"或"收不到回包"。做法见 [§2](#2-物理层)。
 3. **急停后需要清错误才能恢复**：0x002 之后直接发 0x007(8) 不会进入闭环，必须先 0x018。
-4. **状态表在中断里写、在任务里读，存在并发问题**：一个 float 或多字段结构可能被读到一半新一半旧。可以在读取时关中断拷贝快照，或者用双缓冲、序列号。`mw_can.h` 也注明了"由应用保护状态快照"。
+4. **状态表在中断里写、在任务里读，存在并发问题**：一个 float 或多字段结构可能被读到一半新一半旧。可以在读取时关中断拷贝快照，或者用双缓冲、序列号。`mw_canSHS.h` 也注明了"由应用保护状态快照"。
 5. **电调在 IDLE 下不响应运动指令**：没有报错，只是不动。先确认心跳 B4==8。
 6. （补充）**Get 类函数返回的是缓存值**：SDK 的 `MWGetXxx()` 发出请求就返回，拿到的是上一次的回包。
-7. （补充）**`mw_can` 默认 `MW_NODE_NUM=16`**：node≥16 的帧会被忽略，需要时编译时定义 `-DMW_NODE_NUM=64`。
+7. （补充）**`mw_canSHS` 默认 `MWSHS_NODE_NUM=16`**：node≥16 的帧会被忽略，需要时编译时定义 `-DMW_NODE_NUM=64`。
 8. （补充，推断）**上下行同 ID**：如果总线上有第二个主机，或者开了回环，主控自己发的 0x009 请求会被当作回包解析（例如全 0 的 0x009 请求会被解析成 pos=0、vel=0）。单主机、关闭回环时不受影响。
 
 ---
 
-## 11. 与 mw_can.h/.c 的对应关系
+## 11. 与 mw_canSHS.h/.c 的对应关系
 
 ### 11.1 API 速查表
 
-| cmd | mw_can API | 原 SDK 函数 | 说明 |
+| cmd | mw_canSHS API | 原 SDK 函数 | 说明 |
 |---|---|---|---|
-| — | `mw_init(tx)` | `MWRegisterMotor` | 注册发送回调并清空状态表 |
-| — | `mw_get(bus,node)` | `motorData` 指针 | 返回状态快照指针；越界时返回 NULL |
-| 任意 | `mw_send(bus,node,cmd,payload,len)` | — | 通用组帧：负载不足 8 字节补 0 |
-| 接收 | `mw_recv(bus,id,data,len)` | `MWReceiver` | 解析 0x001/003/009/00A/014/017/01C/01D；len≠8 丢弃 |
-| 0x002 | `mw_estop` | `MWEstop` | |
-| 0x003 | `mw_request(b,n,MW_CMD_ERROR)`；其他类型用 `mw_send` 填 B0 | `MWGetMotorError` | 回包存在 `error` 字段 |
-| 0x004/0x005 | `mw_send` 自己组帧 | `MWRxTxSdo` | `mw_can` 不解析 SDO 回包 |
-| 0x006 | `mw_send(b,n,MW_CMD_NODE_ID,&new_id,1)` | `MWSetAxisNodeID` | |
-| 0x007 | `mw_set_state` | `MWSetAxisState` | |
-| 0x009 | `mw_request(b,n,MW_CMD_ENCODER)` | `MWGetEncoderEstimates` | `pos`、`vel` |
-| 0x00A | `mw_request(…,MW_CMD_COUNT)` | `MWGetEncoderCount` | `shadow_count`、`count_in_cpr` |
-| 0x00B | `mw_set_mode` | `MWSetControllerMode` | |
-| 0x00C | `mw_pos` | `MWPosControl` | |
-| 0x00D | `mw_vel` | `MWVelControl` | |
-| 0x00E | `mw_torque` | `MWTorqueControl` | |
-| 0x00F | `mw_set_limits` | `MWSetLimits` | |
-| 0x010 | `mw_send(…,MW_CMD_ANTICOGGING,NULL,0)` | `MWStartAnticogging` | |
-| 0x013 | `mw_set_traj_inertia` | `MWSetTrajInertia` | |
-| 0x014 | `mw_request(…,MW_CMD_IQ)` | `MWGetIq` | `iq_set`、`iq_meas` |
-| 0x016 | `mw_reboot` | `MWReboot` | |
-| 0x017 | `mw_request(…,MW_CMD_BUS)` | `MWGetBusVoltageCurrent` | `bus_v`、`bus_i` |
-| 0x018 | `mw_clear_errors` | `MWClearErrors` | |
-| 0x019 | `mw_send(…,MW_CMD_MOVE_INC,&disp,4)` | `MWSetLinearCount` | `float disp`（转子侧 turns） |
-| 0x01A | `mw_set_pos_gain` | `MWSetPosGain` | |
-| 0x01B | `mw_set_vel_gain` | `MWSetVelGain` | |
-| 0x01C | `mw_request(…,MW_CMD_TORQUES)` | `MWGetTorques` | `torque_set`、`torque` |
-| 0x01D | `mw_request(…,MW_CMD_POWERS)` | `MWGetPowers` | `elec_power`、`mech_power` |
-| 0x01E | `mw_send(…,MW_CMD_DISABLE_CAN,NULL,0)` | `MWDisableCAN` | |
-| 0x01F | `mw_save_config` | `MWSaveConfigeration` | |
+| — | `mwSHS_init(tx)` | `MWRegisterMotor` | 注册发送回调并清空状态表 |
+| — | `mwSHS_get(bus,node)` | `motorData` 指针 | 返回状态快照指针；越界时返回 NULL |
+| 任意 | `mwSHS_send(bus,node,cmd,payload,len)` | — | 通用组帧：负载不足 8 字节补 0 |
+| 接收 | `mwSHS_recv(bus,id,data,len)` | `MWReceiver` | 解析 0x001/003/009/00A/014/017/01C/01D；len≠8 丢弃 |
+| 0x002 | `mwSHS_estop` | `MWEstop` | |
+| 0x003 | `mwSHS_request(b,n,MWSHS_CMD_ERROR)`；其他类型用 `mwSHS_send` 填 B0 | `MWGetMotorError` | 回包存在 `error` 字段 |
+| 0x004/0x005 | `mwSHS_send` 自己组帧 | `MWRxTxSdo` | `mw_canSHS` 不解析 SDO 回包 |
+| 0x006 | `mwSHS_send(b,n,MWSHS_CMD_NODE_ID,&new_id,1)` | `MWSetAxisNodeID` | |
+| 0x007 | `mwSHS_set_state` | `MWSetAxisState` | |
+| 0x009 | `mwSHS_request(b,n,MWSHS_CMD_ENCODER)` | `MWGetEncoderEstimates` | `pos`、`vel` |
+| 0x00A | `mwSHS_request(…,MWSHS_CMD_COUNT)` | `MWGetEncoderCount` | `shadow_count`、`count_in_cpr` |
+| 0x00B | `mwSHS_set_mode` | `MWSetControllerMode` | |
+| 0x00C | `mwSHS_pos` | `MWPosControl` | |
+| 0x00D | `mwSHS_vel` | `MWVelControl` | |
+| 0x00E | `mwSHS_torque` | `MWTorqueControl` | |
+| 0x00F | `mwSHS_set_limits` | `MWSetLimits` | |
+| 0x010 | `mwSHS_send(…,MWSHS_CMD_ANTICOGGING,NULL,0)` | `MWStartAnticogging` | |
+| 0x013 | `mwSHS_set_traj_inertia` | `MWSetTrajInertia` | |
+| 0x014 | `mwSHS_request(…,MWSHS_CMD_IQ)` | `MWGetIq` | `iq_set`、`iq_meas` |
+| 0x016 | `mwSHS_reboot` | `MWReboot` | |
+| 0x017 | `mwSHS_request(…,MWSHS_CMD_BUS)` | `MWGetBusVoltageCurrent` | `bus_v`、`bus_i` |
+| 0x018 | `mwSHS_clear_errors` | `MWClearErrors` | |
+| 0x019 | `mwSHS_send(…,MWSHS_CMD_MOVE_INC,&disp,4)` | `MWSetLinearCount` | `float disp`（转子侧 turns） |
+| 0x01A | `mwSHS_set_pos_gain` | `MWSetPosGain` | |
+| 0x01B | `mwSHS_set_vel_gain` | `MWSetVelGain` | |
+| 0x01C | `mwSHS_request(…,MWSHS_CMD_TORQUES)` | `MWGetTorques` | `torque_set`、`torque` |
+| 0x01D | `mwSHS_request(…,MWSHS_CMD_POWERS)` | `MWGetPowers` | `elec_power`、`mech_power` |
+| 0x01E | `mwSHS_send(…,MWSHS_CMD_DISABLE_CAN,NULL,0)` | `MWDisableCAN` | |
+| 0x01F | `mwSHS_save_config` | `MWSaveConfigeration` | |
 
-状态表字段（`mw_motor_t`）：`axis_error, state, motor_err, encoder_err, controller_err, system_err, traj_done, life, error, pos, vel, shadow_count, count_in_cpr, iq_set, iq_meas, bus_v, bus_i, torque_set, torque, elec_power, mech_power, rx_count`。
+状态表字段（`mwSHS_motor_t`）：`axis_error, state, motor_err, encoder_err, controller_err, system_err, traj_done, life, error, pos, vel, shadow_count, count_in_cpr, iq_set, iq_meas, bus_v, bus_i, torque_set, torque, elec_power, mech_power, rx_count`。
 
 ### 11.2 最小使用示例
 
 ```c
-#include "mw_can.h"
+#include "mw_canSHS.h"
 
 static void tx(uint8_t bus, uint16_t id, const uint8_t data[8])
 {
@@ -655,37 +655,37 @@ static void tx(uint8_t bus, uint16_t id, const uint8_t data[8])
 
 void app_init(void)
 {
-    mw_init(tx);
+    mwSHS_init(tx);
 }
 
 /* CAN 接收中断：标准帧传 StdId，扩展帧传 ExtId（≤0x7FF） */
 void app_can_rx(uint8_t bus, uint32_t id, const uint8_t data[8], uint8_t dlc)
 {
-    if (id <= 0x7FF) mw_recv(bus, (uint16_t)id, data, dlc);
+    if (id <= 0x7FF) mwSHS_recv(bus, (uint16_t)id, data, dlc);
 }
 
-/* 上电流程（第 ① 步：先等到心跳，即 mw_get(0,1)->rx_count > 0） */
+/* 上电流程（第 ① 步：先等到心跳，即 mwSHS_get(0,1)->rx_count > 0） */
 void motor_start(void)
 {
-    mw_clear_errors(0, 1);
-    mw_set_mode(0, 1, MW_CTRL_POS, MW_INPUT_TRAP);
-    mw_set_limits(0, 1, 10.0f, 20.0f);      /* turns/s, A */
-    mw_set_traj_vel(0, 1, 5.0f);
-    mw_set_traj_accel(0, 1, 10.0f, 10.0f);
-    mw_set_traj_inertia(0, 1, 0.0f);
-    mw_set_state(0, 1, MW_STATE_CLOSED_LOOP);
-    /* 之后等 mw_get(0,1)->state == MW_STATE_CLOSED_LOOP */
+    mwSHS_clear_errors(0, 1);
+    mwSHS_set_mode(0, 1, MWSHS_CTRL_POS, MWSHS_INPUT_TRAP);
+    mwSHS_set_limits(0, 1, 10.0f, 20.0f);      /* turns/s, A */
+    mwSHS_set_traj_vel(0, 1, 5.0f);
+    mwSHS_set_traj_accel(0, 1, 10.0f, 10.0f);
+    mwSHS_set_traj_inertia(0, 1, 0.0f);
+    mwSHS_set_state(0, 1, MWSHS_STATE_CLOSED_LOOP);
+    /* 之后等 mwSHS_get(0,1)->state == MWSHS_STATE_CLOSED_LOOP */
 }
 
 /* 周期控制任务 */
 void app_tick(void)
 {
-    const mw_motor_t *m = mw_get(0, 1);
-    if (m && m->state == MW_STATE_CLOSED_LOOP)
-        mw_pos(0, 1, 1.5f, 0, 0);
+    const mwSHS_motor_t *m = mwSHS_get(0, 1);
+    if (m && m->state == MWSHS_STATE_CLOSED_LOOP)
+        mwSHS_pos(0, 1, 1.5f, 0, 0);
 }
 
-void motor_stop(void) { mw_set_state(0, 1, MW_STATE_IDLE); }
+void motor_stop(void) { mwSHS_set_state(0, 1, MWSHS_STATE_IDLE); }
 ```
 
 示例中的限值和轨迹参数只是占位值，要按实际机构整定。

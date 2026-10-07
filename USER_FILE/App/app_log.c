@@ -6,8 +6,9 @@
 #include "app_log.h"
 #include "app_imu.h"
 #include "app_rc.h"
-#include "app_dog.h"
-#include "app_motor.h"
+#include "app_legs.h"
+#include "app_chassis.h"
+#include "app_motorSHS.h"
 #include "app_ctrl.h"
 #include <string.h>
 
@@ -32,8 +33,9 @@ volatile app_log_debug_t g_log;
 static const sim_vars_t *const s_groups[] = {
     &g_imu_vars, 
     &g_rc_vars,
-    &g_dog_vars, 
-    &g_motor_vars, 
+    &g_legs_vars,
+    &g_chassis_vars,
+    &g_motorSHS_vars, 
     &g_ctrl_vars,
 };
 #define LOG_GROUP_NUM (sizeof(s_groups) / sizeof(s_groups[0]))
@@ -111,7 +113,7 @@ void app_log_tick(void) {
     }
     uint8_t *const frame = (uint8_t *)APP_LOG_BASE + sizeof(app_log_hdr_t) + index * s_frame_bytes;
     const uint32_t t_ms = app_ctrl_ms();
-    const uint16_t flags = (uint16_t)((g_imu.ok != 0u ? 1u : 0u) | (g_dog.fault != 0u ? 2u : 0u) |
+    const uint16_t flags = (uint16_t)((g_imu.ok != 0u ? 1u : 0u) | (g_legs.fault != 0u ? 2u : 0u) |
                                       (g_motor_all_running() != 0u ? 4u : 0u));
     frame[0] = (uint8_t)(index & 0xffu);
     frame[1] = (uint8_t)((index >> 8) & 0xffu);

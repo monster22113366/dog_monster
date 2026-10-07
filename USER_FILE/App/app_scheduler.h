@@ -34,6 +34,8 @@ typedef struct
 extern "C" {
 #endif
 
+/* CAN 启动前登记全部协议适配；仅调用一次，重复调用会清状态。 */
+void app_can_attach(void);
 void task_init(void);
 void task_run(void);
 

@@ -40,3 +40,12 @@ void gait_trot_foot(const gait_param_t *g, float phase, float p[2]) {
         p[1] = g->z0;
     }
 }
+
+/* gait_slew：限制目标范围和单拍变化量，不越过目标。 */
+float gait_slew(float cur, float target, float step, float lo, float hi) {
+    if (!isfinite(cur) || !isfinite(target) || !isfinite(step) ||
+        !isfinite(lo) || !isfinite(hi) || step <= 0.0f || lo > hi)
+        return cur;
+    target = fmaxf(lo, fminf(hi, target));
+    return cur + fmaxf(-step, fminf(step, target - cur));
+}

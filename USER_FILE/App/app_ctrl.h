@@ -12,7 +12,7 @@
 #endif
 
 /* 任务数由 app_ctrl.c 按任务表 sizeof 静态校验。 */
-#define APP_CTRL_TASK_NUM 5u
+#define APP_CTRL_TASK_NUM 6u
 
 typedef struct {
     uint8_t start_err;          /* 输出：1 = 定时器启动失败。 */
@@ -28,7 +28,7 @@ typedef struct {
 extern volatile ctrl_debug_t g_ctrl;
 extern const sim_vars_t g_ctrl_vars;
 
-/* app_ctrl_init：定时器启动前复位控制状态，依次初始化 IMU、整机、电机、遥控与记录器。 */
+/* app_ctrl_init：定时器启动前复位控制状态，依次初始化 IMU、整机、轮底盘、电机、遥控与记录器。 */
 void app_ctrl_init(void);
 
 /* app_ctrl_start：启动 TIM6 控制链，结果写入 g_ctrl.start_err。 */

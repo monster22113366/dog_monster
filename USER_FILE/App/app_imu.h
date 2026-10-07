@@ -1,7 +1,7 @@
 /*
  * 本文件属于 App 应用层，定义姿态任务：读取 Bsp IMU 样本、换算到机体系、调用 att_est 卡尔曼并发布 g_imu。
  * 机体系 +x 前、+y 左、+z 上；roll 左侧抬起为正、pitch 机头向下为正，单位 rad。
- * 依赖 <stdint.h> 与 app_log.h 描述符；app_ctrl 每 2 ms 调用任务，app_dog 只读 g_imu。
+ * 依赖 <stdint.h> 与 app_log.h 描述符；app_ctrl 每 2 ms 调用任务，app_legs 只读 g_imu。
  */
 #ifndef APP_IMU_H
 #define APP_IMU_H
@@ -30,7 +30,7 @@ extern const sim_vars_t g_imu_vars;
 /* app_imu_init：初始化板载 IMU 并复位卡尔曼状态
  * 参数：无
  * 返回：无，初始化结果见 g_imu.init_err
- * 说明：在 GPIO、SPI2 初始化后、app_motor_init 前调用一次，包含硬件启动延时。
+ * 说明：在 GPIO、SPI2 初始化后、app_motorSHS_init 前调用一次，包含硬件启动延时。
  */
 void app_imu_init(void);
 

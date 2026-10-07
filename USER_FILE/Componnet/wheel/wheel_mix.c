@@ -11,7 +11,8 @@ static float s5(float s) {
     return s * s * s * (s * (6.0f * s - 15.0f) + 10.0f);
 }
 
-/* wheel_mix：同比例压缩左右轮目标，非有限输入时全部输出零。 */
+/* wheel_mix：前进和左右转的混合控制
+ * 同比例压缩左右轮目标，非有限输入时全部输出零。 */
 void wheel_mix(const wheel_cmd_t *c, float out[4]) {
     if (out == 0)
         return;
@@ -29,7 +30,8 @@ void wheel_mix(const wheel_cmd_t *c, float out[4]) {
     out[1] = out[3] = (right / scale) * c->vmax;
 }
 
-/* wheel_ramp：反向本拍只制动至零，下一拍再向目标加速。 */
+/* wheel_ramp：斜坡加速/减速
+ * 反向本拍只制动至零，下一拍再向目标加速。 */
 float wheel_ramp(float cur, float target, float acc, float dec, float dt) {
     if (!isfinite(cur) || !isfinite(target) || !isfinite(acc) ||
         !isfinite(dec) || !isfinite(dt))

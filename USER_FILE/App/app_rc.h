@@ -1,34 +1,51 @@
-/*
+/**
  * 本文件属于 App 应用层，定义 ET07 / RF207S（W.BUS 兼容 SBUS）遥控接口。
- * 依赖 app_log.h 的描述符类型；实现组合 Bsp SBUS 与纯算法 sbus 组件。
- * 由 app_ctrl 每 10 ms 在 TIM6 中断中调用，排在 app_dog 之前。
- * 使用说明：① enable=0，开发射机，确认 online=1、frames 递增、拨动各通道 ch[] 与 sw_mode/estop 变化正确；
- * ② 确认无误后写 enable=1；③ 正式使用可把 APP_RC_ENABLE_DEFAULT 改为 1。
- * SB 低档为 PASSIVE + 轮 OFF；SB 中/高为 STAND/TROT，SC 低/中/高为 OFF/BRAKE/DRIVE。
- * TROT + DRIVE 自动使用腿相位；SB/SC 上线、重连或使能时只同步，稳定拨动才发布模式。
- * 零位校准：先把腿折叠好、SB 置低档、狗处于 PASSIVE，拨动一次 SA 并保持 1 s；
- * 观察 g_rc.zero_count 增加、g_dog.zeroed=1。
- */
+ * 依赖 app_log.h 的描述符类型；组合 Bsp SBUS 与纯算法 sbus 组件。
+ * 由 app_ctrl 每 10 ms 在 TIM6 中断中调用，排在 app_legs 之前。
+ *
+ * 遥控器操作说明：
+ * - 左侧区域控制腿部：
+ *   SA：零位校准；
+ *   SB：切换腿部模式（PASSIVE / STAND / TROT）；
+ *   左摇杆：调节当前腿部模式对应的参数。
+ *
+ * - 右侧区域控制底盘：
+ *   SD：急停；
+ *   SC：切换底盘模式（OFF / HOLD / DRIVE）；
+ *   右摇杆：提供当前底盘模式对应的运动参数。
+ *
+ * 遥控使能：
+ * APP_RC_ENABLE_DEFAULT=0：上电默认仅监视遥控数据，不执行遥控控制；
+ * APP_RC_ENABLE_DEFAULT=1：上电默认使能遥控控制。
+ * 脱离调试器实际使用时，应将 APP_RC_ENABLE_DEFAULT 设为 1。
+ */ 
 #ifndef APP_RC_H
 #define APP_RC_H
 
 #include "app_log.h"
 
+#ifndef APP_RC_ENABLE_DEFAULT
+/* 遥控控制默认关闭；调试确认通道后可覆盖为 1。 */
+#define APP_RC_ENABLE_DEFAULT 0u
+#endif
+#if APP_RC_ENABLE_DEFAULT
+#warning "APP_RC_ENABLE_DEFAULT=1:遥控控制默认使能，在无调试器的环境下推荐使用。"
+#endif
 /* ET07 默认映射，下标从 0 起：CH2 右摇杆纵向、CH5 SB 三挡、CH9 SD 瞬时。 */
-#ifndef APP_RC_CH_STRIDE
-#define APP_RC_CH_STRIDE 1u
+#ifndef APP_RC_CH_FWD
+#define APP_RC_CH_FWD 1u /* CH2 右摇杆纵向，轮前进后退。 */
 #endif
 #ifndef APP_RC_CH_MODE
 #define APP_RC_CH_MODE 4u
 #endif
 #ifndef APP_RC_CH_WHEEL
-#define APP_RC_CH_WHEEL 7u /* CH8 SC 三挡，低/中/高 = OFF/BRAKE/DRIVE。 */
+#define APP_RC_CH_WHEEL 7u /* CH8 SC 三挡，低/中/高 = OFF/HOLD/DRIVE。 */
 #endif
 #ifndef APP_RC_CH_YAW
 #define APP_RC_CH_YAW 0u /* CH1 右摇杆横向。 */
 #endif
-#ifndef APP_RC_CH_VMAX
-#define APP_RC_CH_VMAX 2u /* CH3 左摇杆纵向，线性映射到 0..APP_WHEEL_VMAX。 */
+#ifndef APP_RC_CH_LEG
+#define APP_RC_CH_LEG 2u /* CH3 左摇杆纵向，油门式，STAND 站高 / TROT 步长。 */
 #endif
 #ifndef APP_RC_CH_ESTOP
 #define APP_RC_CH_ESTOP 8u
@@ -36,9 +53,37 @@
 #ifndef APP_RC_CH_ZERO
 #define APP_RC_CH_ZERO 9u
 #endif
+#ifndef APP_RC_CH_RESET
+#define APP_RC_CH_RESET 5u /* ET07 CH6 旋钮，下标从 0 起。 */
+#endif
+#ifndef APP_RC_RESET_LEFT
+#define APP_RC_RESET_LEFT 400u /* 实测左极限 361，保留余量。 */
+#endif
+#ifndef APP_RC_RESET_RIGHT
+#define APP_RC_RESET_RIGHT 1660u /* 实测右极限 1703，保留近似对称余量。 */
+#endif
+#ifndef APP_RC_RESET_WINDOW_MS
+#define APP_RC_RESET_WINDOW_MS 3000u /* 第一次到最右至第二次到最右的总时间上限。 */
+#endif
+#ifndef APP_RC_LOST_MS
+/* lost 连续超过该时间视为失联，单帧/零星丢帧不触发；接收机 failsafe
+ * 要 0.7~1 s 才出现，不能单靠它判断失联。 */
+#define APP_RC_LOST_MS 100u
+#endif
+#ifndef APP_RC_LOSS_RELEASE_MS
+/* 单位 ms：失联处理先置 HOLD（按斜坡减速并零速阻尼保持），经过此时间仍未恢复
+ * 则请求 OFF，底盘随之失能四轮，电机 phase 回 IDLE。保持时间可由用户调整。
+ * 0：失联当拍直接失能滑行，无减速斜坡，不建议；0xFFFFFFFFu：一直保持不放开。
+ * 注意：放开后车体在斜坡上可能溜车。 */
+#define APP_RC_LOSS_RELEASE_MS 2000u
+#endif
 #ifndef APP_RC_STRIDE_MAX
-/* 最大步长 m，取负可反转摇杆方向。 */
+/* 最大步长 m，首次实机建议下调，仿真验证过 0.04。 */
 #define APP_RC_STRIDE_MAX 0.06f
+#endif
+#ifndef APP_RC_STRIDE_ZERO_NORM
+/* 左摇杆拉到该位置以下视为拉到底(步长 0 并武装),抵消不同遥控器行程的零点偏差 */
+#define APP_RC_STRIDE_ZERO_NORM -0.9f
 #endif
 #ifndef APP_RC_DEADBAND
 #define APP_RC_DEADBAND 0.12f
@@ -51,13 +96,10 @@
 #define APP_RC_SWITCH_STABLE 3u
 #endif
 #ifndef APP_RC_RETRY_MS
-/* TROT 请求在 app_dog 渐变门控期间的重发间隔，单位毫秒。 */
+/* TROT 请求在 app_legs 渐变门控期间的重发间隔，单位毫秒。 */
 #define APP_RC_RETRY_MS 100u
 #endif
-#ifndef APP_RC_ENABLE_DEFAULT
-/* 遥控控制默认关闭；调试确认通道后可覆盖为 1。 */
-#define APP_RC_ENABLE_DEFAULT 0u
-#endif
+
 #ifndef APP_RC_ZERO_HOLD_MS
 /* SA 新档位需连续保持的时长，单位毫秒。 */
 #define APP_RC_ZERO_HOLD_MS 1000u
@@ -70,7 +112,7 @@
 #endif
 
 typedef struct {
-    volatile uint8_t enable;   /* 输入：1 = 遥控器控制整机（写 g_dog / 急停），0 = 只监视（解码、统计照常，不写任何控制量）；默认 0 */
+    volatile uint8_t enable;   /* 输入：1 = 遥控器控制整机（写 g_legs / g_chassis / 急停），0 = 只监视（关闭沿释放自有底盘一次，之后不写控制量）；默认 0 */
     int8_t init_err;            /* 输出：bsp_sbus_init 返回值。 */
     uint8_t online;             /* 输出：当前 fresh。 */
     uint8_t ever_online;        /* 输出：曾经 fresh，失控保护的启用条件。 */
@@ -80,12 +122,14 @@ typedef struct {
     uint32_t bad_count;         /* 输出：Bsp 坏帧数。 */
     uint32_t err_count;         /* 输出：Bsp UART 错误数。 */
     uint32_t age_ms;            /* 输出：距有效帧的毫秒数；从未收到为 UINT32_MAX。 */
+    uint32_t good_age_ms;       /* 输出：距非 lost、非 failsafe 好帧的毫秒数；从未收到为 UINT32_MAX。 */
+    uint32_t reset_count;       /* 输出：检测到完整复位手势的次数，监视模式也计数。 */
     uint16_t ch[16];            /* 输出：最近有效帧的原始通道值。 */
-    uint8_t sw_mode;            /* 输出：SB 当前原始档位，低/中/高 = 0/1/2。 */
+    uint8_t sw_legs;            /* 输出：SB 当前原始档位，低/中/高 = 0/1/2。 */
     uint8_t sw_wheel;           /* 输出：SC 当前原始档位，低/中/高 = 0/1/2。 */
     uint8_t sw_zero;            /* 输出：SA 当前档位 0/1。 */
     uint8_t estop;              /* 输出：CH9 按下状态，按 ON/OFF 阈值滞回。 */
-    float stride_cmd;          /* 输出：在线时摇杆请求步长 m，离线为 0。 */
+    float stride_cmd;          /* 输出：小跑重新武装后的步长命令 m，离线为 0。 */
     uint32_t zero_count;        /* 输出：已下发零位请求次数。 */
     uint32_t zero_reject;       /* 输出：因前置条件不满足而作废的拨动次数。 */
 } rc_debug_t;

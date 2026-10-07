@@ -106,6 +106,7 @@ int main(void)
   MX_UART5_Init();
   MX_FDCAN3_Init();
   /* USER CODE BEGIN 2 */
+  app_can_attach();
   bsp_can_init();
   task_init();
   /* USER CODE END 2 */
