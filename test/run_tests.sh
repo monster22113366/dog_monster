@@ -108,16 +108,18 @@ gcc -std=c11 -Wall -Wextra -Werror -O1 -DAPP_CHASSIS_IGNORE_LEGS=0 "${rc_flags[@
 done
 
 # 腿高在生产腿任务中的接线：冻结、恢复、入口渐变和名义步态高度。
+for legs_test in height lowering; do
 gcc -std=c11 -Wall -Wextra -Werror -Wpedantic -O1 \
     -I "test/stub" -I "USER_FILE/Bsp" -I "USER_FILE/App" \
     -I "USER_FILE/Componnet/motor_Communication_Protocol" \
     -I "USER_FILE/Componnet/pid" -I "USER_FILE/Componnet/leg" \
     -I "USER_FILE/Componnet/vmc" -I "USER_FILE/Componnet/gait" \
-    "test/test_app_legs_height.c" "USER_FILE/App/app_legs.c" \
+    "test/test_app_legs_${legs_test}.c" "USER_FILE/App/app_legs.c" \
     "USER_FILE/Componnet/pid/pid.c" "USER_FILE/Componnet/leg/leg_kin.c" \
     "USER_FILE/Componnet/vmc/vmc.c" "USER_FILE/Componnet/gait/gait.c" \
-    -lm -o "build/test_app_legs_height.exe"
-./build/test_app_legs_height.exe
+    -lm -o "build/test_app_legs_${legs_test}.exe"
+"./build/test_app_legs_${legs_test}.exe"
+done
 
 # 注入能力的缺省行为与 App 双向帧转换边界。
 gcc -std=c11 -Wall -Wextra -Werror -O1 -DMWSHS_BUS_NUM=2 \

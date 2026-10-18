@@ -87,6 +87,8 @@ __extension__ _Static_assert(LEGS_Z_MIN >= LEGS_L_MIN && LEGS_Z_MIN <= LEGS_Z_MA
     (LEGS_L_MAX - 0.01f) * (LEGS_L_MAX - 0.01f), "stand height exceeds leg reach");
 
 _Static_assert(APP_MOTORSHS_NUM == 8u, "legs requires eight motors");
+__extension__ _Static_assert(LEGS_Z_LOWEST >= LEGS_L_MIN + 0.01f,
+    "lowering height below minimum leg reach");
 
 /* 参数含义:
  * hip: 髋关节
@@ -158,6 +160,7 @@ static struct {
     uint32_t last_ms;          /* 上一次调用的控制节拍 ms。 */
     legs_mode_t mode;
     uint8_t entry_pending;     /* 等待全部电机 RUN 后再捕获入口姿态。 */
+    uint8_t lowering;          /* PASSIVE 请求下先站立缓降，再撤销使能。 */
     float q_ref[4][2];
     pid_ctrl_t pid[4][2];
     float ramp_start[4][2];    /* 站立渐变起点，使用腿系。 */
@@ -357,13 +360,24 @@ void app_legs_tick(void) {
         requested = (uint8_t)s_legs.mode;
         g_legs.cmd = requested;
     }
+    if (requested != LEGS_PASSIVE) {
+        s_legs.lowering = 0u;
+    } else if (g_legs.zeroed && running && !motor_fault && online && !kin_error &&
+               (s_legs.mode == LEGS_STAND || s_legs.mode == LEGS_TROT)) {
+        s_legs.lowering = 1u;
+    }
+    if (s_legs.lowering && g_legs.cmd == LEGS_PASSIVE && g_legs.zeroed)
+        requested = LEGS_STAND;
     if (requested != s_legs.mode) {
         s_legs.mode = (legs_mode_t)requested;
         s_legs.entry_pending = 1u;
+        if (s_legs.mode == LEGS_PASSIVE)
+            s_legs.lowering = 0u;
     }
     if (s_legs.mode != LEGS_PASSIVE && (motor_fault || !online || kin_error)) {
         s_legs.mode = LEGS_PASSIVE;
         s_legs.entry_pending = 1u;
+        s_legs.lowering = 0u;
         g_legs.cmd = LEGS_PASSIVE;
         g_legs.fault = motor_fault || !online ? LEGS_FAULT_MOTOR : LEGS_FAULT_KIN;
     }
@@ -392,8 +406,17 @@ void app_legs_tick(void) {
     }
 
     if (s_legs.mode == LEGS_STAND)
-        s_legs.z_cur = gait_slew(s_legs.z_cur, g_legs.stand_z, LEGS_Z_RATE * dt,
-                                 LEGS_Z_MIN, LEGS_Z_MAX);
+        s_legs.z_cur = gait_slew(s_legs.z_cur,
+                                 s_legs.lowering ? LEGS_Z_LOWEST : g_legs.stand_z,
+                                 (s_legs.lowering ? LEGS_LOWER_RATE : LEGS_Z_RATE) * dt,
+                                 s_legs.lowering ? LEGS_Z_LOWEST : LEGS_Z_MIN, LEGS_Z_MAX);
+
+    if (s_legs.lowering && !s_legs.entry_pending &&
+        s_legs.ramp_time >= LEGS_STAND_RAMP_S && s_legs.z_cur <= LEGS_Z_LOWEST + 0.002f) {
+        s_legs.mode = LEGS_PASSIVE;
+        s_legs.entry_pending = 1u;
+        s_legs.lowering = 0u;
+    }
 
     const uint8_t active = s_legs.mode != LEGS_PASSIVE && running && !s_legs.entry_pending;
     /* 姿态修正只在站立渐变结束后及小跑中生效；其余时刻清积分。 */

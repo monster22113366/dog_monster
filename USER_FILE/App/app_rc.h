@@ -26,10 +26,11 @@
 
 #ifndef APP_RC_ENABLE_DEFAULT
 /* 遥控控制默认关闭；调试确认通道后可覆盖为 1。 */
-#define APP_RC_ENABLE_DEFAULT 0u
+#define APP_RC_ENABLE_DEFAULT 1u
 #endif
+
 #if APP_RC_ENABLE_DEFAULT
-#warning "APP_RC_ENABLE_DEFAULT=1:遥控控制默认使能，在无调试器的环境下推荐使用。"
+#pragma message("APP_RC_ENABLE_DEFAULT=1: 遥控控制默认使能。")
 #endif
 /* ET07 默认映射，下标从 0 起：CH2 右摇杆纵向、CH5 SB 三挡、CH9 SD 瞬时。 */
 #ifndef APP_RC_CH_FWD

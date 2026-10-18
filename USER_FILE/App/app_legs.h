@@ -14,7 +14,8 @@
  * 4. 写 cmd=STAND，足端以 1.5s 渐变到 stand_x、stand_z；默认 stand_x=-0.02、ff_z=32.6，按需要调整 VMC 增益与 ff_z。
  * 5. 站立渐变结束后写 cmd=TROT，从 stride=0 开始，再逐步调整步长、周期和抬腿高度。
  * 6. IMU：静置时确认 g_imu.ok=1、init_err=0、roll/pitch≈0，抬左侧机身 roll 增大、压机头 pitch 增大；确认后再写 att_kp/ki/kd。
- * 任意模式写 cmd=PASSIVE 会立即撤销使能和力矩；TROT 中写 cmd=STAND 会从当前足端重新渐变。
+ * 写 cmd=PASSIVE：HOLD/故障/离线/未零位立即撤销使能和力矩；STAND/TROT 且全部电机 RUN 时先缓降到 LEGS_Z_LOWEST 再失能。
+ * 降落期间再写非 PASSIVE 命令则取消降落；TROT 中写 cmd=STAND 会从当前足端重新渐变。
  * 故障会退回 PASSIVE；fault 保留最近故障，成功记录零位后清除。零位只能在 PASSIVE 且全在线时记录。
  */
 #ifndef APP_LEGS_H
@@ -37,6 +38,14 @@
 #endif
 #ifndef LEGS_Z_RATE
 #define LEGS_Z_RATE 0.05f
+#endif
+
+/* 被动模式前的最低高度 m（至少 LEGS_L_MIN + 0.01 m）及下降速率 m/s。 */
+#ifndef LEGS_Z_LOWEST
+#define LEGS_Z_LOWEST 0.15f
+#endif
+#ifndef LEGS_LOWER_RATE
+#define LEGS_LOWER_RATE 0.05f
 #endif
 
 /* 含义：

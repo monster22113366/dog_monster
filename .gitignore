@@ -3,6 +3,7 @@ build/
 .auto-embedded/
 .claude/
 .cache/
-next.txt
+/next.txt
 # 主机回归测试源码纳入审阅；编译产物仍放 build/。
+
 

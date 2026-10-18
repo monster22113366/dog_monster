@@ -12,3 +12,8 @@
 4. 编译烧录
     - 前置环境：cmake，ninja，arm-none-eabi-gcc,openocd
     - 命令：见工程根目录下的cmd.txt，在终端对应目录运行即可
+5. 其它
+    - 如果想上电遥控器默认使能，修改App/app_rc.h的APP_RC_ENABLE_DEFAULT为1
+    - 想脱离腿直接调轮电机，修改App/app_chassis.h/APP_CHASSIS_IGNORE_LEGS宏为1
+6. 遥控器操作
+    - 详见USER_FILE\App\app_rc.h,有注释
