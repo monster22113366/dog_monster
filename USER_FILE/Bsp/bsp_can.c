@@ -11,6 +11,7 @@ static const struct {
 } s_bus[BSP_CAN_BUS_NUM] = {
     {&hfdcan1, 0u}, {&hfdcan2, 0u}, {&hfdcan3, 1u}
 };
+static uint8_t s_enabled;
 static bsp_can_stats_t s_stats[BSP_CAN_BUS_NUM];
 static bsp_can_rx_fn s_rx[BSP_CAN_BUS_NUM];
 /* 当前 HAL 的 DataLength 为 0..15 DLC 编码，不是字节数。 */
@@ -33,8 +34,10 @@ void bsp_can_set_rx_callback(uint8_t bus, bsp_can_rx_fn callback) {
 }
 
 /* 保持全接收过滤、拒绝远程帧及原有通知；第三路保留 TDC。 */
-void bsp_can_init(void) {
+void bsp_can_init(uint8_t enabled_mask) {
+    s_enabled = enabled_mask;
     for (uint8_t bus = 0u; bus < BSP_CAN_BUS_NUM; ++bus) {
+        if (!(s_enabled & BSP_CAN_MASK(bus))) continue;
         FDCAN_HandleTypeDef *h = s_bus[bus].handle;
         if (HAL_FDCAN_ConfigGlobalFilter(h, FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO0,
                                         FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK)
@@ -57,6 +60,7 @@ void bsp_can_init(void) {
 int bsp_can_send(uint8_t bus, const bsp_can_frame_t *frame) {
     FDCAN_TxHeaderTypeDef h = {0};
     uint32_t dlc;
+    if (bus < BSP_CAN_BUS_NUM && !(s_enabled & BSP_CAN_MASK(bus))) return BSP_CAN_DISABLED;
     if (bus >= BSP_CAN_BUS_NUM || frame == NULL || frame->extended > 1u || frame->fd > 1u ||
         frame->brs > 1u || (frame->brs && !frame->fd) ||
         (!frame->fd && frame->len > 8u) || (!s_bus[bus].fd && frame->fd) ||
@@ -94,7 +98,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *handle, uint32_t flags) {
     FDCAN_RxHeaderTypeDef h;
     bsp_can_frame_t frame = {0};
     (void)flags;
-    if (bus >= BSP_CAN_BUS_NUM) return;
+    if (bus >= BSP_CAN_BUS_NUM || !(s_enabled & BSP_CAN_MASK(bus))) return;
     while (HAL_FDCAN_GetRxMessage(handle, FDCAN_RX_FIFO0, &h, frame.data) == HAL_OK) {
         ++s_stats[bus].rx;
         if (h.RxFrameType != FDCAN_DATA_FRAME || h.DataLength >= 16u ||
@@ -119,7 +123,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *handle, uint32_t flags) {
 /* bus-off 仅统计并清 INIT 请求恢复，不解释上层故障。 */
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *handle, uint32_t error) {
     const uint8_t bus = bus_of(handle);
-    if (bus < BSP_CAN_BUS_NUM && (error & FDCAN_IT_BUS_OFF) != 0u) {
+    if (bus < BSP_CAN_BUS_NUM && (s_enabled & BSP_CAN_MASK(bus)) && (error & FDCAN_IT_BUS_OFF) != 0u) {
         ++s_stats[bus].bus_off;
         handle->Instance->CCCR &= ~FDCAN_CCCR_INIT;
     }

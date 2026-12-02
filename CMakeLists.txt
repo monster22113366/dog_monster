@@ -37,6 +37,42 @@ enable_language(C ASM)
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 
+# Optional overrides; defaults live in app_config.h.
+foreach(flag APP_TELEMETRY_ENABLE APP_WHEEL_ENABLE APP_RC_ENABLE_DEFAULT APP_CHASSIS_IGNORE_LEGS)
+    if(DEFINED ${flag})
+        if(NOT "${${flag}}" MATCHES "^[01]$")
+            message(FATAL_ERROR "${flag} must be 0 or 1")
+        endif()
+        list(APPEND app_overrides "-D${flag}=${${flag}}")
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE "${flag}=${${flag}}")
+    endif()
+endforeach()
+
+# Resolve the source graph using the same definition/flag order as the C compiler.
+set(app_config "${CMAKE_CURRENT_SOURCE_DIR}/USER_FILE/App/app_config.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${app_config}")
+set(probe "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/telemetry_enabled.c")
+file(WRITE "${probe}" [=[
+#include "app_config.h"
+#if APP_TELEMETRY_ENABLE == 1
+R06_TELEMETRY 1
+#elif APP_TELEMETRY_ENABLE == 0
+R06_TELEMETRY 0
+#else
+#error Invalid APP_TELEMETRY_ENABLE
+#endif
+]=])
+string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
+separate_arguments(app_c_flags NATIVE_COMMAND "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${build_type}}")
+execute_process(COMMAND "${CMAKE_C_COMPILER}" ${app_overrides} "-I${CMAKE_CURRENT_SOURCE_DIR}/USER_FILE/App"
+                ${app_c_flags} -E -P "${probe}"
+                OUTPUT_VARIABLE probe_output OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY)
+if(NOT probe_output MATCHES "R06_TELEMETRY ([01])$")
+    message(FATAL_ERROR "Compiler did not report the effective APP_TELEMETRY_ENABLE")
+endif()
+set(telemetry_enabled "${CMAKE_MATCH_1}")
+
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 
@@ -48,6 +84,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 set(USER_SOURCES
     USER_FILE/Bsp/bsp_can.c
+    USER_FILE/Bsp/bsp_dwt.c
     USER_FILE/Bsp/bsp_imu.c
     USER_FILE/Bsp/bsp_tim.c
     USER_FILE/Bsp/bsp_sbus.c
@@ -58,7 +95,6 @@ set(USER_SOURCES
     USER_FILE/App/app_imu.c
     USER_FILE/App/app_rc.c
     USER_FILE/App/app_ctrl.c
-    USER_FILE/App/app_log.c
     USER_FILE/App/app_scheduler.c
     USER_FILE/Componnet/pid/pid.c
     USER_FILE/Componnet/leg/leg_kin.c
@@ -70,6 +106,10 @@ set(USER_SOURCES
     USER_FILE/Componnet/motor_Communication_Protocol/mw_canQZB.c
     USER_FILE/Componnet/wheel/wheel_mix.c
 )
+if(telemetry_enabled)
+    list(APPEND USER_SOURCES USER_FILE/App/telemetry.c
+         USER_FILE/Componnet/rtt/SEGGER_RTT.c USER_FILE/Componnet/rtt/SEGGER_RTT_ASM_ARMv7M.S)
+endif()
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${USER_SOURCES})
 
 # 仅对用户代码启用 -Og，保持可调试；CubeMX 生成代码与 HAL 仍按 CMAKE_BUILD_TYPE。
@@ -79,6 +119,7 @@ set_source_files_properties(${USER_SOURCES} PROPERTIES COMPILE_OPTIONS "-Og")
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     USER_FILE/Bsp
     USER_FILE/App
+    USER_FILE/Componnet/rtt
     USER_FILE/Componnet/pid
     USER_FILE/Componnet/leg
     USER_FILE/Componnet/vmc
@@ -100,3 +141,23 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+set(telemetry_tools "${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry")
+set(telemetry_out "${CMAKE_CURRENT_BINARY_DIR}/telemetry")
+set(telemetry_outputs "${telemetry_out}/telemetry_generated.c"
+    "${telemetry_out}/telemetry_generated.h" "${telemetry_out}/schema.json")
+if(telemetry_enabled)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_custom_command(OUTPUT ${telemetry_outputs}
+        COMMAND "${Python3_EXECUTABLE}" "${telemetry_tools}/generate.py"
+                --compile-commands "${CMAKE_BINARY_DIR}/compile_commands.json" --out "${telemetry_out}"
+        DEPENDS "${telemetry_tools}/generate.py" "${telemetry_tools}/protocol.py" "${telemetry_tools}/telemetry_config.json"
+                USER_FILE/App/app_config.h "${CMAKE_BINARY_DIR}/compile_commands.json"
+        VERBATIM)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${telemetry_out}/telemetry_generated.c")
+    set_source_files_properties("${telemetry_out}/telemetry_generated.c" PROPERTIES COMPILE_OPTIONS "-Og")
+    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${telemetry_out}")
+else()
+    # Retire the previous schema when reconfiguring an existing build directory.
+    file(REMOVE ${telemetry_outputs})
+endif()

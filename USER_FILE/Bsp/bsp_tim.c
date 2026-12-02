@@ -20,7 +20,7 @@ int bsp_ctrl_timer_start(void (*cb)(void)) {
 
 /* bsp_ctrl_timer_us：读取 TIM6 当前拍内计数，不扩展硬件回绕。 */
 uint32_t bsp_ctrl_timer_us(void) {
-    /* TIM6 的 PSC=99，计数频率 1 MHz，CNT 每 2000 跳过回绕；调用方按 cnt_range_us() 处理回绕。 */
+    /* PSC=99，每 2000 个计数回绕，仅表示当前拍内相位。 */
     return (uint32_t)TIM6->CNT;
 }
 

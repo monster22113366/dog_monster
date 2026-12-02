@@ -7,7 +7,6 @@
 #ifndef APP_MOTORSHS_H
 #define APP_MOTORSHS_H
 
-#include "app_log.h"
 #include "mw_canSHS.h"
 #include <stdint.h>
 #ifndef APP_MOTORSHS_PERIOD_MS
@@ -54,7 +53,6 @@ typedef struct {
     volatile app_motorSHS_fault_t fault;    /* 输出：最近故障原因；状态机写，调试器或上层读。 */
 } app_motorSHS_state_t;
 extern volatile app_motorSHS_state_t g_motorSHS[APP_MOTORSHS_NUM];
-extern const sim_vars_t g_motorSHS_vars;
 /* 输入：1 = 一键失能（调试器 Live Watch 可直接写），0 = 解除；解除后需 enable 先回 0 再置 1 才会重新使能。 */
 extern volatile uint8_t g_motorSHS_kill;
 /* app_motorSHS_init：初始化电机应用状态和状态机
@@ -74,7 +72,5 @@ void app_motorSHS_kill_release(void);
  * 说明：由调度器按 APP_MOTORSHS_PERIOD_MS 周期调用，内部通过 HAL_GetTick 获取当前时间；每次调用依次推进全部电机的状态机。失能时先群发急停。
  */
 void app_motorSHS_tick(void);
-/* g_motor_all_running：返回全部电机是否均处于 APP_SHS_PH_RUN，供记录帧 flags 使用。 */
-uint8_t g_motor_all_running(void);
 void motor_control_test(void);
 #endif

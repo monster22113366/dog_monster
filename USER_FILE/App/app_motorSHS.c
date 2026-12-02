@@ -109,26 +109,6 @@ _Static_assert(sizeof(modes) / sizeof(modes[0]) == APP_SHS_MODE_POS - APP_SHS_MO
                "modes must match app_mode_t");
 volatile app_motorSHS_state_t g_motorSHS[APP_MOTORSHS_NUM]; /* Live Watch 和上层读写的公开状态。 */
 volatile uint8_t g_motorSHS_kill;
-/* 记录器只读取非 volatile 影子数组，不改变电机状态机与 HAL 超时时基。 */
-static float s_motor_target[APP_MOTORSHS_NUM];
-static uint8_t s_motor_phase[APP_MOTORSHS_NUM];
-static uint8_t s_motor_fault[APP_MOTORSHS_NUM];
-static const sim_var_desc_t s_motor_vars[] = {
-    {"target", SIM_VAR_F32, APP_MOTORSHS_NUM, s_motor_target},
-    {"phase", SIM_VAR_U8, APP_MOTORSHS_NUM, s_motor_phase},
-    {"fault", SIM_VAR_U8, APP_MOTORSHS_NUM, s_motor_fault},
-};
-const sim_vars_t g_motorSHS_vars = {"motor", s_motor_vars, sizeof(s_motor_vars) / sizeof(s_motor_vars[0])};
-
-/* log_snapshot：发布全部电机本拍目标、阶段与故障，供通用记录器搬运。 */
-static void log_snapshot(void) {
-    for (uint8_t i = 0u; i < APP_MOTORSHS_NUM; i++) {
-        s_motor_target[i] = g_motorSHS[i].target;
-        s_motor_phase[i] = (uint8_t)g_motorSHS[i].phase;
-        s_motor_fault[i] = (uint8_t)g_motorSHS[i].fault;
-    }
-}
-
 static uint32_t s_estop_t;  /* 上次群发急停时间，单位毫秒。 */
 static uint8_t s_estop_on;  /* 本次失能是否已群发过。 */
 /* 电机状态机内部上下文；跨 tick 保持，只在本文件内可见。 */
@@ -280,7 +260,6 @@ void app_motorSHS_init(void) {
         s_ctx[i].pending_mode = APP_SHS_MODE_TORQUE;
         s_ctx[i].fault = APP_SHS_FAULT_NONE;
     }
-    log_snapshot();
 }
 
 /* app_motorSHS_kill：置位一键失能标志
@@ -492,16 +471,6 @@ void app_motorSHS_tick(void) {
     }
     for (uint8_t i = 0u; i < APP_MOTORSHS_NUM; i++)
         motor_step(&s_ctx[i], &g_motorSHS[i], &motors[i], now, &cfg_slot);
-    log_snapshot();
-}
-
-/* g_motor_all_running：仅当八台电机全部处于 RUN 时返回 1。 */
-uint8_t g_motor_all_running(void) {
-    for (uint8_t i = 0u; i < APP_MOTORSHS_NUM; i++) {
-        if (g_motorSHS[i].phase != APP_SHS_PH_RUN)
-            return 0u;
-    }
-    return 1u;
 }
 
 void motor_control_test(void)

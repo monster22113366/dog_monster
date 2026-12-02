@@ -1,0 +1,11 @@
+/* Included with CTRL_TASK(name, callback, divider) defined by the caller. */
+CTRL_TASK(IMU, app_imu_tick, 1)
+CTRL_TASK(RC, app_rc_tick, 5)
+CTRL_TASK(LEGS, app_legs_tick, 1)
+#if APP_WHEEL_ENABLE
+CTRL_TASK(CHASSIS, app_chassis_tick, 1)
+#endif
+CTRL_TASK(MOTOR_SHS, app_motorSHS_tick, 1)
+#if APP_WHEEL_ENABLE
+CTRL_TASK(MOTOR_QZB, app_motorQZB_tick, 1)
+#endif

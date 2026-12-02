@@ -27,32 +27,11 @@ static att_cfg_t s_cfg = {1e-6f, 1e-8f, 0.03f, 0.0f};
 
 volatile imu_debug_t g_imu;
 
-/* 非 volatile 记录快照，仅在本模块初始化和 tick 末尾更新。 */
-static struct {
-    float roll, pitch;
-    uint8_t init_err, ok;
-} s_imu_log;
-static const sim_var_desc_t s_imu_vars[] = {
-    {"roll", SIM_VAR_F32, 0u, &s_imu_log.roll},
-    {"pitch", SIM_VAR_F32, 0u, &s_imu_log.pitch},
-    {"init_err", SIM_VAR_U8, 0u, &s_imu_log.init_err},
-    {"ok", SIM_VAR_U8, 0u, &s_imu_log.ok},
-};
-const sim_vars_t g_imu_vars = {"imu", s_imu_vars, sizeof(s_imu_vars) / sizeof(s_imu_vars[0])};
-
 static struct {
     att_state_t att;
     uint32_t last_ms;      /* 上一次调用的控制节拍 ms */
     uint32_t last_ok_ms;   /* 上一次收到有效样本的计时 */
 } s_imu;
-
-/* log_snapshot：逐项读取 volatile 状态，发布记录器使用的普通存储快照。 */
-static void log_snapshot(void) {
-    s_imu_log.roll = g_imu.roll;
-    s_imu_log.pitch = g_imu.pitch;
-    s_imu_log.init_err = (uint8_t)g_imu.init_err;
-    s_imu_log.ok = g_imu.ok;
-}
 
 /* app_imu_init：复位调试状态、初始化硬件与滤波器
  * 参数：无
@@ -69,7 +48,6 @@ void app_imu_init(void) {
     /* 控制时基在拍末推进；首拍同样按完整的 2 ms 积分。 */
     s_imu.last_ms = app_ctrl_ms() - APP_CTRL_PERIOD_MS;
     s_imu.last_ok_ms = app_ctrl_ms();
-    log_snapshot();
 }
 
 /* app_imu_tick：读取最新样本并发布机身姿态
@@ -80,7 +58,6 @@ void app_imu_init(void) {
 void app_imu_tick(void) {
     if (g_imu.init_err != 0) {
         g_imu.ok = 0u;
-        log_snapshot();
         return;
     }
     const uint32_t now = app_ctrl_ms();
@@ -111,5 +88,4 @@ void app_imu_tick(void) {
         s_imu.last_ok_ms = now;
     }
     g_imu.ok = (uint32_t)(now - s_imu.last_ok_ms) <= APP_IMU_TIMEOUT_MS && g_imu.count > 1u;
-    log_snapshot();
 }

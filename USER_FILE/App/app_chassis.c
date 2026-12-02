@@ -1,14 +1,13 @@
 /*
  * chassis 意为 底盘
  * 本文件属于 App 应用层，组合 wheel_mix 算法实现差速轮速混控。
- * 依赖 Bsp 定时器接口及 IMU、遥控、整机、电机、通用记录器任务，不直接访问硬件。
+ * 依赖 Bsp 定时器接口及 IMU、遥控、整机、电机任务，不直接访问硬件。
  * 各任务只在 TIM6 中断中执行；调试说明见 app_chassis.h 文件头。
  */
 #include "app_chassis.h"
 #include "app_legs.h"
 #include "app_ctrl.h"
 #include "wheel_mix.h"
-#include "bsp_critical.h"
 #include <math.h>
 #include <string.h>
 
@@ -26,27 +25,6 @@ volatile chassis_debug_t g_chassis;
 static float s_speed[4];
 static uint8_t s_ready, s_latched, s_off_seen;
 static uint8_t s_owned;
-static struct {
-    uint8_t mode, running_mask;
-    float target[4], vel[4];
-} s_log;
-static const sim_var_desc_t s_vars[] = {
-    {"mode", SIM_VAR_U8, 0u, &s_log.mode},
-    {"target", SIM_VAR_F32, 4u, s_log.target},
-    {"vel", SIM_VAR_F32, 4u, s_log.vel},
-    {"running_mask", SIM_VAR_U8, 0u, &s_log.running_mask},
-};
-const sim_vars_t g_chassis_vars = {"chassis", s_vars, sizeof(s_vars) / sizeof(s_vars[0])};
-
-static void log_snapshot(void) {
-    s_log.mode = g_chassis.mode;
-    s_log.running_mask = g_chassis.running_mask;
-    for (uint8_t i = 0u; i < 4u; i++) {
-        s_log.target[i] = g_chassis.target[i];
-        s_log.vel[i] = g_chassis.vel[i];
-    }
-}
-
 void app_chassis_init(void) {
     memset((void *)&g_chassis, 0, sizeof(g_chassis));
     memset(s_speed, 0, sizeof(s_speed));
@@ -54,7 +32,6 @@ void app_chassis_init(void) {
     s_owned = 0u;
     g_chassis.mode_req = CHASSIS_HOLD;
     g_chassis.vmax = APP_CHASSIS_VMAX;
-    log_snapshot();
 }
 
 /* 首次全部在线前仅等待；锁存后 OFF 确认可在故障仍存在时记住。
@@ -88,7 +65,6 @@ static uint8_t effective_mode(uint8_t req, uint8_t legs_mode,
 }
 
 void app_chassis_tick(void) {
-    uint32_t key = bsp_critical_enter();
     const uint8_t enabled = g_chassis.enable;
     const uint8_t req = g_chassis.mode_req, legs_mode = g_legs.mode;
     wheel_cmd_t cmd = {g_chassis.fwd, g_chassis.yaw, g_chassis.vmax};
@@ -117,11 +93,9 @@ void app_chassis_tick(void) {
         }
         s_owned = 0u;
     }
-    bsp_critical_leave(key);
     for (uint8_t i = 0u; i < 4u; i++)
         g_chassis.vel[i] = feedback[i] * s_dir[i];
     if (!enabled) {
-        log_snapshot();
         return;
     }
 
@@ -139,8 +113,7 @@ void app_chassis_tick(void) {
         g_chassis.target[i] = s_speed[i];
         velocity[i] = s_speed[i] * s_dir[i];
     }
-    /* 浮点计算在区外；只成组发布驱动输入，不调用主循环状态机。 */
-    key = bsp_critical_enter();
+    /* 同一 TIM6 拍内，QZB 在底盘发布完所有目标后执行。 */
     for (uint8_t i = 0u; i < 4u; i++) {
         g_motorQZB[i].enable = mode != CHASSIS_OFF;
         if (mode == CHASSIS_OFF) continue;
@@ -149,6 +122,4 @@ void app_chassis_tick(void) {
         g_motorQZB[i].vel = velocity[i];
     }
     s_owned = 1u;
-    bsp_critical_leave(key);
-    log_snapshot();
 }

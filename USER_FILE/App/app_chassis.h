@@ -1,4 +1,4 @@
-/* 轮底盘：TIM6 每 2 ms 写入 MIT 速度模式命令，主循环继续推进电机状态机。 */
+/* 轮底盘：TIM6 每 2 ms 写入 MIT 速度模式命令，同拍稍后由 QZB 推进电机状态机。 */
 /*
  * 使用说明（实机调试）：
  * 变量方向：g_chassis.mode_req 为输入，请求 0 OFF/1 HOLD/2 DRIVE，上电默认 1；
@@ -19,7 +19,7 @@
  * 想停请先让 SC 回中档、摇杆回中，再把 g_rc.enable 写 0；若遥控接管过底盘，关闭沿
  * 一次性恢复 fwd=yaw=0、mode_req=HOLD、enable=0，底盘随后释放四轮。
  * g_rc.enable=0 默认只监视，除上述关闭沿释放外不写控制量，保留手动台架输入。
- * 遥控默认不使能（APP_RC_ENABLE_DEFAULT=0），要用遥控测底盘需先使能 g_rc.enable（见 app_rc.h）。
+ * 遥控上电策略见 app_config.h 的 APP_RC_ENABLE_DEFAULT，运行期间见 g_rc.enable。
  * 方向符号：g_chassis.vel[] 已乘 s_dir，车体前进时四个值都应为正；为负的轮对应的 s_dir[i] 取反。
  * 故障恢复：g_chassis.fault 非 0 表示已锁存 OFF；先写 mode_req=0 并至少保持一拍，再写 1 或 2。
  * 电机本身有故障时，还要对 g_motorQZB[i] 先写 enable=0、clear_error=1。
@@ -31,7 +31,7 @@
  */
 #ifndef APP_CHASSIS_H
 #define APP_CHASSIS_H
-#include "app_log.h"
+#include <stdint.h>
 #include "app_motorQZB.h"
 
 #ifndef APP_CHASSIS_PERIOD_MS
@@ -62,11 +62,7 @@
 #ifndef APP_CHASSIS_TROT_DRIVE
 #define APP_CHASSIS_TROT_DRIVE 0 /* 阶段二小跑时保持；1 留给相位缩放验证。 */
 #endif
-#ifndef APP_CHASSIS_IGNORE_LEGS
-/* 仅限轮子悬空的台架使用；置 1 仅绕过“腿 PASSIVE → 底盘强制 OFF”联锁。
- * 上整机（腿装机、轮子落地）之前必须改回 0。 */
-#define APP_CHASSIS_IGNORE_LEGS 1
-#endif
+#include "app_config.h"
 #if APP_CHASSIS_IGNORE_LEGS
 #warning "APP_CHASSIS_IGNORE_LEGS=1：台架模式，腿联锁已禁用，仅限轮子悬空使用"
 #endif
@@ -85,7 +81,6 @@ typedef struct {
 } chassis_debug_t;
 
 extern volatile chassis_debug_t g_chassis;
-extern const sim_vars_t g_chassis_vars;
 void app_chassis_init(void);
 void app_chassis_tick(void);
 #endif

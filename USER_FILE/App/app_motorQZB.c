@@ -1,11 +1,16 @@
 /* 三模式基础控制；参数事务只写 Control Mode，不保存 Flash。 */
 #include "app_motorQZB.h"
 #include "bsp_critical.h"
+#include "app_config.h"
 #include "bsp_time.h"
 #include <math.h>
 #include <string.h>
 #include "bsp_can.h"
 
+volatile app_motorQZB_t g_motorQZB[APP_MOTORQZB_COUNT];
+volatile uint8_t g_motorQZB_kill;
+
+#if APP_WHEEL_ENABLE
 static int qzb_tx(uint8_t bus, const mwQZB_frame_t *f)
 {
     if (!f) return -1;
@@ -34,8 +39,6 @@ static const mwQZB_ops_t s_can_ops = { .tx = qzb_tx, .millis = qzb_millis, .lock
 
 
 extern volatile uint8_t g_motorSHS_kill;
-volatile app_motorQZB_t g_motorQZB[APP_MOTORQZB_COUNT];
-volatile uint8_t g_motorQZB_kill;
 static volatile uint8_t s_kill_pending;
 static const struct { uint8_t bus, id; } s_inst[APP_MOTORQZB_COUNT] = {
     {BSP_CAN_BUS3, 1}, {BSP_CAN_BUS3, 2}, /* LF、RF */
@@ -50,7 +53,7 @@ static float clip(float v, float lo, float hi)
 { return v < lo ? lo : (v > hi ? hi : v); }
 
 /* 三态发送结果：成功清忙；FIFO 满逐拍重试；真错误或连续忙超时立即报错。 */
-static int tx_result(unsigned i, app_motorQZB_t *g, uint32_t now, int result)
+static int tx_result(unsigned i, volatile app_motorQZB_t *g, uint32_t now, int result)
 {
     if (result == 1) { s_ctx[i].busy = 0; return 1; }
     if (result < 0) return -1;
@@ -62,14 +65,14 @@ static int tx_result(unsigned i, app_motorQZB_t *g, uint32_t now, int result)
     return 0;
 }
 
-static int send_state(unsigned i, app_motorQZB_t *g, uint32_t now, mwQZB_state_cmd_t cmd)
+static int send_state(unsigned i, volatile app_motorQZB_t *g, uint32_t now, mwQZB_state_cmd_t cmd)
 {
     uint8_t d[8];
     mwQZB_pack_state(d, cmd);
     return tx_result(i, g, now, mwQZB_send(s_inst[i].bus, MWQZB_STATE_ID_BASE, s_inst[i].id, d));
 }
 
-static int stop(unsigned i, app_motorQZB_t *g, uint32_t now, uint8_t force)
+static int stop(unsigned i, volatile app_motorQZB_t *g, uint32_t now, uint8_t force)
 {
     if (!force && !s_ctx[i].stop_pending &&
         (uint32_t)(now - s_ctx[i].last_stop) < APP_MOTORQZB_RETRY_MS) return 1;
@@ -79,7 +82,7 @@ static int stop(unsigned i, app_motorQZB_t *g, uint32_t now, uint8_t force)
     return result;
 }
 
-static void fault(unsigned i, app_motorQZB_t *g, app_motorQZB_fault_t code, uint32_t now)
+static void fault(unsigned i, volatile app_motorQZB_t *g, app_motorQZB_fault_t code, uint32_t now)
 {
     uint8_t changed = g->phase != APP_QZB_FAULT || g->fault != code;
     g->phase = APP_QZB_FAULT; g->fault = code;
@@ -87,28 +90,33 @@ static void fault(unsigned i, app_motorQZB_t *g, app_motorQZB_fault_t code, uint
     (void)stop(i, g, now, changed);
 }
 
-static int control(unsigned i, app_motorQZB_t *g, uint32_t now, uint8_t safe)
+typedef struct {
+    uint8_t enable, mode;
+    float tq, vel, pos, pos_kp, pos_kd, vel_kd;
+} qzb_command_t;
+
+static int control(unsigned i, volatile app_motorQZB_t *g, const qzb_command_t *cmd, uint32_t now, uint8_t safe)
 {
     uint8_t d[8];
     if (safe)
         mwQZB_pack_mit(d, g->fb.pos, 0, 0, 0, 0);
-    else if (g->mode == MOTORQZB_MODE_TORQUE)
-        mwQZB_pack_mit(d, 0, 0, 0, 0, clip(g->tq, -APP_MOTORQZB_TQ_LIMIT, APP_MOTORQZB_TQ_LIMIT));
-    else if (g->mode == MOTORQZB_MODE_SPEED)
+    else if (cmd->mode == MOTORQZB_MODE_TORQUE)
+        mwQZB_pack_mit(d, 0, 0, 0, 0, clip(cmd->tq, -APP_MOTORQZB_TQ_LIMIT, APP_MOTORQZB_TQ_LIMIT));
+    else if (cmd->mode == MOTORQZB_MODE_SPEED)
         /* kp=0，位置字段固定为零，不依赖累计转动后饱和的反馈位置。 */
-        mwQZB_pack_mit(d, 0, clip(g->vel, -APP_MOTORQZB_VEL_LIMIT, APP_MOTORQZB_VEL_LIMIT),
-                    0, clip(g->vel_kd, 0, APP_MOTORQZB_VEL_KD_LIMIT), 0);
+        mwQZB_pack_mit(d, 0, clip(cmd->vel, -APP_MOTORQZB_VEL_LIMIT, APP_MOTORQZB_VEL_LIMIT),
+                    0, clip(cmd->vel_kd, 0, APP_MOTORQZB_VEL_KD_LIMIT), 0);
     else
-        mwQZB_pack_mit(d, clip(g->pos, MWQZB_POS_MIN, MWQZB_POS_MAX), 0,
-                    clip(g->pos_kp, 0, APP_MOTORQZB_POS_KP_LIMIT),
-                    clip(g->pos_kd, 0, APP_MOTORQZB_POS_KD_LIMIT), 0);
+        mwQZB_pack_mit(d, clip(cmd->pos, MWQZB_POS_MIN, MWQZB_POS_MAX), 0,
+                    clip(cmd->pos_kp, 0, APP_MOTORQZB_POS_KP_LIMIT),
+                    clip(cmd->pos_kd, 0, APP_MOTORQZB_POS_KD_LIMIT), 0);
     return tx_result(i, g, now, mwQZB_send(s_inst[i].bus, MWQZB_CONTROL_ID_BASE, s_inst[i].id, d));
 }
 
-static void begin_enable(unsigned i, app_motorQZB_t *g, uint32_t now)
+static void begin_enable(unsigned i, volatile app_motorQZB_t *g, const qzb_command_t *cmd, uint32_t now)
 {
     /* FIFO 顺序：先覆盖旧目标，再使能；安全帧忙时保留原阶段以便重入。 */
-    int result = control(i, g, now, 1);
+    int result = control(i, g, cmd, now, 1);
     if (result < 0) fault(i, g, APP_QZB_FAULT_TX, now);
     if (result != 1) return;
     g->phase = APP_QZB_ENABLING;
@@ -118,12 +126,15 @@ static void begin_enable(unsigned i, app_motorQZB_t *g, uint32_t now)
     if (result < 0) fault(i, g, APP_QZB_FAULT_TX, now);
 }
 
-static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
+static void step(unsigned i, volatile app_motorQZB_t *g, uint8_t killed)
 {
+    /* Snapshot just the command that is validated and sent (including Live Watch writes). */
+    qzb_command_t cmd = {g->enable, g->mode, g->tq, g->vel, g->pos,
+                             g->pos_kp, g->pos_kd, g->vel_kd};
     int result;
-    mwQZB_param_t param;
-    mwQZB_get_feedback(s_inst[i].bus, s_inst[i].id, &g->fb);
-    mwQZB_get_param(s_inst[i].bus, s_inst[i].id, &param);
+    mwQZB_param_t param = {0};
+    mwQZB_feedback_t fb;
+    if (mwQZB_snapshot(s_inst[i].bus, s_inst[i].id, &fb, &param)) g->fb = fb;
     uint32_t now = bsp_millis(); /* 先拷贝反馈再读时钟，避免时间差下溢。 */
     const mwQZB_mode_t target = MWQZB_MODE_MIT; /* 三种应用模式共用电机 MIT 模式。 */
     g->rx_count = g->fb.count;
@@ -135,16 +146,16 @@ static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
         s_ctx[i].armed = 0; s_ctx[i].stopping = 0;
         return;
     }
-    if (g->clear_error && !g->enable && !g->fb.enabled) {
+    if (g->clear_error && !cmd.enable && !g->fb.enabled) {
         result = send_state(i, g, now, MWQZB_STATE_CLEAR);
         if (result < 0) fault(i, g, APP_QZB_FAULT_TX, now);
         if (result != 1) return;
-        g_motorQZB[i].clear_error = 0;
+        g->clear_error = 0;
     }
     if (g->fb.error & MWQZB_FAULT_MASK) { fault(i, g, APP_QZB_FAULT_MOTOR, now); return; }
     if (g->phase == APP_QZB_FAULT) {
         (void)stop(i, g, now, 0);
-        if (!g->enable && !g->fb.enabled) {
+        if (!cmd.enable && !g->fb.enabled) {
             g->phase = APP_QZB_IDLE; g->fault = APP_QZB_FAULT_NONE; s_ctx[i].armed = 1;
         }
         return;
@@ -152,20 +163,20 @@ static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
     if (g->phase == APP_QZB_OFFLINE) {
         g->phase = APP_QZB_IDLE; g->fault = APP_QZB_FAULT_NONE;
     }
-    if (!g->enable) s_ctx[i].armed = 1;
-    if (g->enable && s_ctx[i].armed) {
-        if (g->mode < MOTORQZB_MODE_TORQUE || g->mode > MOTORQZB_MODE_POSITION) {
+    if (!cmd.enable) s_ctx[i].armed = 1;
+    if (cmd.enable && s_ctx[i].armed) {
+        if (cmd.mode < MOTORQZB_MODE_TORQUE || cmd.mode > MOTORQZB_MODE_POSITION) {
             fault(i, g, APP_QZB_FAULT_BAD_MODE, now); return;
         }
-        if (!isfinite(g->tq) || !isfinite(g->vel) || !isfinite(g->pos) ||
-            !isfinite(g->pos_kp) || !isfinite(g->pos_kd) ||
-            !isfinite(g->vel_kd)) {
+        if (!isfinite(cmd.tq) || !isfinite(cmd.vel) || !isfinite(cmd.pos) ||
+            !isfinite(cmd.pos_kp) || !isfinite(cmd.pos_kd) ||
+            !isfinite(cmd.vel_kd)) {
             fault(i, g, APP_QZB_FAULT_BAD_COMMAND, now); return;
         }
     }
     /* 停机等待留在原阶段；收到失能反馈后才回 IDLE，不增加第七态。 */
     if (!s_ctx[i].stopping && g->phase != APP_QZB_IDLE &&
-        (!g->enable || (g->active_mode != 0 && g->active_mode != target) ||
+        (!cmd.enable || (g->active_mode != 0 && g->active_mode != target) ||
          (g->phase == APP_QZB_CONFIG && g->fb.enabled))) {
         s_ctx[i].stopping = 1; s_ctx[i].since = now;
         if (stop(i, g, now, 1) < 0) fault(i, g, APP_QZB_FAULT_TX, now);
@@ -183,16 +194,16 @@ static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
     switch (g->phase) {
     case APP_QZB_IDLE:
         /* 已确认 MIT 且本拍启动时，安全帧+使能帧替代无意义的失能保活。 */
-        if (g->enable && s_ctx[i].armed && !g->fb.enabled && g->active_mode == target) {
-            s_ctx[i].requested = g->mode;
-            begin_enable(i, g, now);
+        if (cmd.enable && s_ctx[i].armed && !g->fb.enabled && g->active_mode == target) {
+            s_ctx[i].requested = cmd.mode;
+            begin_enable(i, g, &cmd, now);
             break;
         }
         result = stop(i, g, now, 0);
         if (result < 0) fault(i, g, APP_QZB_FAULT_TX, now);
         if (result != 1) break;
-        if (!g->enable || !s_ctx[i].armed || g->fb.enabled) break;
-        s_ctx[i].requested = g->mode;
+        if (!cmd.enable || !s_ctx[i].armed || g->fb.enabled) break;
+        s_ctx[i].requested = cmd.mode;
         g->phase = APP_QZB_CONFIG;
         g->active_mode = 0; /* 写参数后旧模式不再可信，即使本次回包丢失。 */
         s_ctx[i].since = now; s_ctx[i].param_count = param.count;
@@ -208,7 +219,7 @@ static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
         if (param.count != s_ctx[i].param_count && param.index == MWQZB_PARAM_CONTROL_MODE) {
             if (param.raw != (uint32_t)target) { fault(i, g, APP_QZB_FAULT_MODE_MISMATCH, now); break; }
             g->active_mode = target;
-            begin_enable(i, g, now);
+            begin_enable(i, g, &cmd, now);
             break;
         }
         if ((uint32_t)(now - s_ctx[i].last_retry) >= APP_MOTORQZB_RETRY_MS) {
@@ -223,13 +234,13 @@ static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
         if (!g->fb.enabled && (uint32_t)(now - s_ctx[i].since) >= APP_MOTORQZB_STEP_TIMEOUT_MS) {
             fault(i, g, APP_QZB_FAULT_ENABLE_TIMEOUT, now); break;
         }
-        result = control(i, g, now, 1);
+        result = control(i, g, &cmd, now, 1);
         if (result < 0) fault(i, g, APP_QZB_FAULT_TX, now);
         if (result != 1) break;
         if (g->fb.enabled) {
             g->phase = APP_QZB_RUN; g->fault = APP_QZB_FAULT_NONE;
-            if (g->mode == MOTORQZB_MODE_POSITION) g_motorQZB[i].pos = g->pos = g->fb.pos;
-            s_ctx[i].requested = g->mode;
+            if (cmd.mode == MOTORQZB_MODE_POSITION) g->pos = cmd.pos = g->fb.pos;
+            s_ctx[i].requested = cmd.mode;
         } else if ((uint32_t)(now - s_ctx[i].last_retry) >= APP_MOTORQZB_RETRY_MS) {
             result = send_state(i, g, now, MWQZB_STATE_ENABLE);
             if (result == 1) s_ctx[i].last_retry = now;
@@ -238,13 +249,13 @@ static void step(unsigned i, app_motorQZB_t *g, uint8_t killed)
         break;
     case APP_QZB_RUN:
         /* 应用模式互切不失能、不重配；同时更新快照，保证当拍使用新目标。 */
-        if (g->mode != s_ctx[i].requested) {
+        if (cmd.mode != s_ctx[i].requested) {
             /* 已知限制：累计位置反馈在 ±12.5 rad 饱和，对齐值也受此限制。 */
-            if (g->mode == MOTORQZB_MODE_POSITION) g_motorQZB[i].pos = g->pos = g->fb.pos;
-            s_ctx[i].requested = g->mode;
+            if (cmd.mode == MOTORQZB_MODE_POSITION) g->pos = cmd.pos = g->fb.pos;
+            s_ctx[i].requested = cmd.mode;
         }
         if (!g->fb.enabled) fault(i, g, APP_QZB_FAULT_LOST_ENABLE, now);
-        else if (control(i, g, now, 0) < 0) fault(i, g, APP_QZB_FAULT_TX, now);
+        else if (control(i, g, &cmd, now, 0) < 0) fault(i, g, APP_QZB_FAULT_TX, now);
         break;
     default: break;
     }
@@ -279,21 +290,12 @@ void app_motorQZB_request_clear(void)
 
 void app_motorQZB_tick(void)
 {
-    app_motorQZB_t input[APP_MOTORQZB_COUNT];
     uint32_t key = bsp_critical_enter();
     uint8_t killed = g_motorSHS_kill || g_motorQZB_kill || s_kill_pending;
     s_kill_pending = 0;
-    for (unsigned i = 0; i < APP_MOTORQZB_COUNT; ++i) input[i] = g_motorQZB[i];
     bsp_critical_leave(key);
-    for (unsigned i = 0; i < APP_MOTORQZB_COUNT; ++i) {
-        step(i, &input[i], killed);
-        key = bsp_critical_enter();
-        g_motorQZB[i].phase = input[i].phase; g_motorQZB[i].fault = input[i].fault;
-        g_motorQZB[i].active_mode = input[i].active_mode; g_motorQZB[i].fb = input[i].fb;
-        g_motorQZB[i].tx_busy = input[i].tx_busy;
-        g_motorQZB[i].online = input[i].online; g_motorQZB[i].rx_count = input[i].rx_count;
-        bsp_critical_leave(key);
-    }
+    for (unsigned i = 0; i < APP_MOTORQZB_COUNT; ++i)
+        step(i, &g_motorQZB[i], killed);
 }
 
 void app_motorQZB_kill(void)
@@ -307,3 +309,11 @@ void app_motorQZB_kill_release(void)
 {
     g_motorQZB_kill = 0;
 }
+
+#else
+int app_motorQZB_init(void) { return 0; }
+void app_motorQZB_tick(void) {}
+void app_motorQZB_request_clear(void) {}
+void app_motorQZB_kill(void) {}
+void app_motorQZB_kill_release(void) {}
+#endif

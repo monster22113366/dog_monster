@@ -106,6 +106,7 @@ void mwQZB_pack_state(uint8_t d[8], mwQZB_state_cmd_t cmd);
 void mwQZB_pack_param(uint8_t d[8], uint8_t index, uint32_t raw);
 void mwQZB_recv(uint8_t bus, const mwQZB_frame_t *frame);
 /* 临界区内一致拷贝，非法总线/ID/指针返回 0，否则返回 1。 */
+int mwQZB_snapshot(uint8_t bus, uint8_t id, mwQZB_feedback_t *fb, mwQZB_param_t *param);
 int mwQZB_get_feedback(uint8_t bus, uint8_t id, mwQZB_feedback_t *out);
 int mwQZB_get_param(uint8_t bus, uint8_t id, mwQZB_param_t *out);
 #endif

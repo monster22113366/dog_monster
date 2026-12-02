@@ -1,0 +1,1779 @@
+{
+  "version": 1,
+  "control_hz": 500,
+  "axes": {
+    "xyz": [
+      "x",
+      "y",
+      "z"
+    ],
+    "leg": [
+      "LF",
+      "RF",
+      "LB",
+      "RB"
+    ],
+    "joint": [
+      "hip",
+      "knee"
+    ],
+    "xz": [
+      "x",
+      "z"
+    ],
+    "motor": [
+      "LF_knee",
+      "LF_hip",
+      "RF_knee",
+      "RF_hip",
+      "LB_knee",
+      "LB_hip",
+      "RB_knee",
+      "RB_hip"
+    ],
+    "channel": [
+      "ch1",
+      "ch2",
+      "ch3",
+      "ch4",
+      "ch5",
+      "ch6",
+      "ch7",
+      "ch8",
+      "ch9",
+      "ch10",
+      "ch11",
+      "ch12",
+      "ch13",
+      "ch14",
+      "ch15",
+      "ch16"
+    ]
+  },
+  "enums": {
+    "dwt": {
+      "0": "UNINITIALIZED",
+      "1": "READY",
+      "2": "NO_CLOCK",
+      "3": "TRACE_DISABLED",
+      "4": "NO_CYCCNT",
+      "5": "ENABLE_FAILED",
+      "6": "STALLED"
+    },
+    "legs_mode": {
+      "0": "PASSIVE",
+      "1": "HOLD",
+      "2": "STAND",
+      "3": "TROT"
+    },
+    "legs_fault": {
+      "0": "NONE",
+      "1": "NOT_ZEROED",
+      "2": "MOTOR",
+      "3": "KIN",
+      "4": "BAD_CMD"
+    },
+    "leg_switch": {
+      "0": "PASSIVE",
+      "1": "STAND",
+      "2": "TROT"
+    },
+    "wheel_mode": {
+      "0": "OFF",
+      "1": "HOLD",
+      "2": "DRIVE"
+    },
+    "shs_mode": {
+      "0": "UNCONFIGURED",
+      "1": "TORQUE",
+      "2": "VEL",
+      "3": "POS"
+    },
+    "shs_phase": {
+      "0": "OFFLINE",
+      "1": "IDLE",
+      "2": "CONFIG",
+      "3": "WAIT_CL",
+      "4": "RUN",
+      "5": "SWITCH",
+      "6": "FAULT"
+    },
+    "shs_fault": {
+      "0": "NONE",
+      "1": "CL_TIMEOUT",
+      "2": "LOST_CL",
+      "3": "AXIS_ERROR",
+      "4": "SWITCH_TIMEOUT",
+      "5": "BAD_MODE",
+      "6": "KILLED"
+    },
+    "qzb_mode": {
+      "0": "INVALID",
+      "1": "TORQUE",
+      "2": "SPEED",
+      "3": "POSITION"
+    },
+    "qzb_phase": {
+      "0": "OFFLINE",
+      "1": "IDLE",
+      "2": "CONFIG",
+      "3": "ENABLING",
+      "4": "RUN",
+      "5": "FAULT"
+    },
+    "qzb_fault": {
+      "0": "NONE",
+      "1": "OFFLINE",
+      "2": "MOTOR",
+      "3": "BAD_MODE",
+      "4": "BAD_COMMAND",
+      "5": "PARAM_TIMEOUT",
+      "6": "MODE_MISMATCH",
+      "7": "ENABLE_TIMEOUT",
+      "8": "DISABLE_TIMEOUT",
+      "9": "LOST_ENABLE",
+      "10": "TX",
+      "11": "KILLED"
+    },
+    "qzb_protocol": {
+      "0": "UNKNOWN",
+      "2": "MIT",
+      "3": "VELOCITY"
+    },
+    "axis_state": {
+      "0": "UNDEFINED",
+      "1": "IDLE",
+      "2": "STARTUP",
+      "3": "FULL_CALIB",
+      "4": "MOTOR_CALIB",
+      "6": "INDEX_SEARCH",
+      "7": "OFFSET_CALIB",
+      "8": "CLOSED_LOOP",
+      "9": "LOCKIN",
+      "10": "DIR_FIND",
+      "11": "HOMING",
+      "12": "HALL_POLARITY",
+      "13": "HALL_PHASE",
+      "14": "ANTICOGGING"
+    }
+  },
+  "notes": {
+    "array_order": "Row-major; last named axis varies fastest.",
+    "coordinates": "IMU +x forward +y left +z up; roll left up, pitch nose down. Legs use hip origins, +x forward +z down.",
+    "motor_mapping": "SHS array order follows motor axis. CAN1 nodes 1..4 LF knee/hip then RF knee/hip; CAN2 nodes 1..4 LB knee/hip then RB knee/hip. QZB CAN3 nodes 1..4 LF/RF/LB/RB.",
+    "invalid": "UINT64_MAX timestamp when DWT unavailable. On DWT failure Ctrl durations and overrun_count are all-bits-one. Zero feedback may be unobserved; use status and rx_count; diagnostic feedback is latest received, not necessarily newly polled.",
+    "producer": "Single TIM6 FIFO; MCU timestamp is the snapshot time. Ctrl fields describe the preceding completed control tick."
+  },
+  "groups": [
+    {
+      "id": 0,
+      "name": "system",
+      "enabled": true,
+      "hz": 1,
+      "fields": [
+        {
+          "name": "schema_tag",
+          "type": "u64",
+          "axes": [],
+          "enabled": true,
+          "unit": "id",
+          "meaning": "First 64 bits of canonical effective schema SHA-256, big-endian integer",
+          "source": "telemetry_system.schema_tag"
+        },
+        {
+          "name": "firmware_crc",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "crc32",
+          "meaning": "IEEE CRC32 of ELF flash load image including initialized data",
+          "source": "telemetry_system.firmware_crc"
+        },
+        {
+          "name": "version",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "version",
+          "meaning": "Wire protocol major version",
+          "source": "telemetry_system.version"
+        },
+        {
+          "name": "dwt_status",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "DWT initialization result; timestamps invalid unless READY",
+          "enum": "dwt",
+          "source": "telemetry_system.dwt_status"
+        },
+        {
+          "name": "attempts",
+          "type": "u32",
+          "axes": [
+            "group"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Sample attempts (next sequence)",
+          "source": "telemetry_system.attempts[]"
+        },
+        {
+          "name": "queue_drop",
+          "type": "u32",
+          "axes": [
+            "group"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Whole snapshots rejected by full queue",
+          "source": "telemetry_system.queue_drop[]"
+        },
+        {
+          "name": "rtt_drop",
+          "type": "u32",
+          "axes": [
+            "group"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Whole frames skipped by RTT",
+          "source": "telemetry_system.rtt_drop[]"
+        },
+        {
+          "name": "sent",
+          "type": "u32",
+          "axes": [
+            "group"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Whole frames copied to Up 0",
+          "source": "telemetry_system.sent[]"
+        },
+        {
+          "name": "queue_peak",
+          "type": "u8",
+          "axes": [
+            "group"
+          ],
+          "enabled": true,
+          "unit": "slots",
+          "meaning": "Maximum pending snapshots in owning queue",
+          "source": "telemetry_system.queue_peak[]"
+        },
+        {
+          "name": "sample_max_cycles",
+          "type": "u32",
+          "axes": [
+            "group"
+          ],
+          "enabled": true,
+          "unit": "cycles",
+          "meaning": "Maximum sampling hook cycles including due check, snapshot and publication; current System hook appears next period",
+          "source": "telemetry_system.sample_max_cycles[]"
+        },
+        {
+          "name": "clock_hz",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "Hz",
+          "meaning": "DWT clock at initialization, zero if unavailable",
+          "source": "telemetry_system.clock_hz"
+        },
+        {
+          "name": "isr_pending",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "slots",
+          "meaning": "TIM6 queue depth before reserving this System slot",
+          "source": "telemetry_system.isr_pending"
+        },
+        {
+          "name": "up_free",
+          "type": "u16",
+          "axes": [],
+          "enabled": true,
+          "unit": "bytes",
+          "meaning": "Up 0 free space observed at initialization or immediately after the last main-loop write",
+          "source": "telemetry_system.up_free"
+        },
+        {
+          "name": "encode_drop",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "frames",
+          "meaning": "Frames discarded on encoder length mismatch",
+          "source": "telemetry_system.encode_drop"
+        }
+      ],
+      "owner": "cycle_end",
+      "when": null,
+      "headers": [
+        "telemetry_system.h"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "imu",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "init_err",
+          "type": "i8",
+          "axes": [],
+          "enabled": true,
+          "unit": "code",
+          "meaning": "IMU initialization return code",
+          "source": "g_imu.init_err"
+        },
+        {
+          "name": "kf_r",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "rad²",
+          "meaning": "KF angle measurement noise",
+          "source": "g_imu.kf_r"
+        },
+        {
+          "name": "roll",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "rad",
+          "meaning": "Left side up positive",
+          "source": "g_imu.roll"
+        },
+        {
+          "name": "pitch",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "rad",
+          "meaning": "Nose down positive",
+          "source": "g_imu.pitch"
+        },
+        {
+          "name": "gyro",
+          "type": "f32",
+          "axes": [
+            "xyz"
+          ],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Bias-corrected body angular rate",
+          "source": "g_imu.gyro[]"
+        },
+        {
+          "name": "gyro_raw",
+          "type": "f32",
+          "axes": [
+            "xyz"
+          ],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Body angular rate before bias subtraction",
+          "source": "g_imu.gyro_raw[]"
+        },
+        {
+          "name": "acc",
+          "type": "f32",
+          "axes": [
+            "xyz"
+          ],
+          "enabled": true,
+          "unit": "m/s²",
+          "meaning": "Body specific force",
+          "source": "g_imu.acc[]"
+        },
+        {
+          "name": "ok",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Recent valid sample and filter initialized",
+          "source": "g_imu.ok"
+        },
+        {
+          "name": "count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Processed IMU samples",
+          "source": "g_imu.count"
+        }
+      ],
+      "owner": "imu",
+      "when": null,
+      "headers": [
+        "app_imu.h"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "rc",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "enable",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "RC control ownership",
+          "source": "g_rc.enable"
+        },
+        {
+          "name": "online",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Fresh receiver data",
+          "source": "g_rc.online"
+        },
+        {
+          "name": "ever_online",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Receiver has been online",
+          "source": "g_rc.ever_online"
+        },
+        {
+          "name": "estop",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Debounced emergency stop",
+          "source": "g_rc.estop"
+        },
+        {
+          "name": "sw_zero",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "SA zero switch",
+          "source": "g_rc.sw_zero"
+        },
+        {
+          "name": "init_err",
+          "type": "i8",
+          "axes": [],
+          "enabled": true,
+          "unit": "code",
+          "meaning": "SBUS initialization result",
+          "source": "g_rc.init_err"
+        },
+        {
+          "name": "frames",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Accepted receiver frames",
+          "source": "g_rc.frames"
+        },
+        {
+          "name": "lost_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Link losses after online",
+          "source": "g_rc.lost_count"
+        },
+        {
+          "name": "frame_lost",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Receiver lost-frame indications",
+          "source": "g_rc.frame_lost"
+        },
+        {
+          "name": "bad_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "SBUS bad frames",
+          "source": "g_rc.bad_count"
+        },
+        {
+          "name": "err_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "UART errors",
+          "source": "g_rc.err_count"
+        },
+        {
+          "name": "reset_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Completed reset gestures",
+          "source": "g_rc.reset_count"
+        },
+        {
+          "name": "zero_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Issued zero requests",
+          "source": "g_rc.zero_count"
+        },
+        {
+          "name": "zero_reject",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Rejected zero requests",
+          "source": "g_rc.zero_reject"
+        },
+        {
+          "name": "age_ms",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "ms",
+          "meaning": "Age of last frame; UINT32_MAX before first frame",
+          "source": "g_rc.age_ms"
+        },
+        {
+          "name": "good_age_ms",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "ms",
+          "meaning": "Age of last good frame; UINT32_MAX before first good frame",
+          "source": "g_rc.good_age_ms"
+        },
+        {
+          "name": "ch",
+          "type": "u16",
+          "axes": [
+            "channel"
+          ],
+          "enabled": true,
+          "unit": "SBUS raw",
+          "meaning": "Receiver channel order",
+          "source": "g_rc.ch[]"
+        },
+        {
+          "name": "sw_legs",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "switch",
+          "meaning": "SB switch low / middle / high",
+          "enum": "leg_switch",
+          "source": "g_rc.sw_legs"
+        },
+        {
+          "name": "sw_wheel",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "switch",
+          "meaning": "SC switch low / middle / high",
+          "enum": "wheel_mode",
+          "source": "g_rc.sw_wheel"
+        },
+        {
+          "name": "stride_cmd",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Armed trot stride command",
+          "source": "g_rc.stride_cmd"
+        }
+      ],
+      "owner": "rc",
+      "when": null,
+      "headers": [
+        "app_rc.h"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "legs",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "cmd",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Requested mode",
+          "enum": "legs_mode",
+          "source": "g_legs.cmd"
+        },
+        {
+          "name": "mode",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Current mode",
+          "enum": "legs_mode",
+          "source": "g_legs.mode"
+        },
+        {
+          "name": "zero_req",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Pending folded-position calibration request",
+          "source": "g_legs.zero_req"
+        },
+        {
+          "name": "zeroed",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Folded reference recorded",
+          "source": "g_legs.zeroed"
+        },
+        {
+          "name": "fault",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Most recent fault",
+          "enum": "legs_fault",
+          "source": "g_legs.fault"
+        },
+        {
+          "name": "stand_x",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Standing foot x",
+          "source": "g_legs.stand_x"
+        },
+        {
+          "name": "stand_z",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Standing foot z",
+          "source": "g_legs.stand_z"
+        },
+        {
+          "name": "kp_x",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "N/m",
+          "meaning": "VMC x stiffness",
+          "source": "g_legs.kp_x"
+        },
+        {
+          "name": "kp_z",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "N/m",
+          "meaning": "VMC z stiffness",
+          "source": "g_legs.kp_z"
+        },
+        {
+          "name": "kd_x",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "N·s/m",
+          "meaning": "VMC x damping",
+          "source": "g_legs.kd_x"
+        },
+        {
+          "name": "kd_z",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "N·s/m",
+          "meaning": "VMC z damping",
+          "source": "g_legs.kd_z"
+        },
+        {
+          "name": "ff_z",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "N",
+          "meaning": "Per-leg standing gravity feedforward",
+          "source": "g_legs.ff_z"
+        },
+        {
+          "name": "hold_kp",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "Nm/rad",
+          "meaning": "Hold joint stiffness",
+          "source": "g_legs.hold_kp"
+        },
+        {
+          "name": "hold_kd",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "Nm·s/rad",
+          "meaning": "Hold joint damping",
+          "source": "g_legs.hold_kd"
+        },
+        {
+          "name": "tau_max",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "Nm",
+          "meaning": "Joint torque limit",
+          "source": "g_legs.tau_max"
+        },
+        {
+          "name": "period",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "s",
+          "meaning": "Gait period",
+          "source": "g_legs.period"
+        },
+        {
+          "name": "stride",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Gait stride",
+          "source": "g_legs.stride"
+        },
+        {
+          "name": "height",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Swing height",
+          "source": "g_legs.height"
+        },
+        {
+          "name": "att_kp",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "1",
+          "meaning": "Attitude proportional gain",
+          "source": "g_legs.att_kp"
+        },
+        {
+          "name": "att_ki",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "1/s",
+          "meaning": "Attitude integral gain",
+          "source": "g_legs.att_ki"
+        },
+        {
+          "name": "att_kd",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "s",
+          "meaning": "Attitude derivative gain",
+          "source": "g_legs.att_kd"
+        },
+        {
+          "name": "att_dz_max",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Vertical attitude correction limit",
+          "source": "g_legs.att_dz_max"
+        },
+        {
+          "name": "dz",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Vertical correction; positive extends leg",
+          "source": "g_legs.dz[]"
+        },
+        {
+          "name": "q",
+          "type": "f32",
+          "axes": [
+            "leg",
+            "joint"
+          ],
+          "enabled": true,
+          "unit": "rad",
+          "meaning": "Leg joint angle",
+          "source": "g_legs.q[][]"
+        },
+        {
+          "name": "p",
+          "type": "f32",
+          "axes": [
+            "leg",
+            "xz"
+          ],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Measured foot in hip-centered body frame",
+          "source": "g_legs.p[][]"
+        },
+        {
+          "name": "p_ref",
+          "type": "f32",
+          "axes": [
+            "leg",
+            "xz"
+          ],
+          "enabled": true,
+          "unit": "m",
+          "meaning": "Target foot in hip-centered body frame",
+          "source": "g_legs.p_ref[][]"
+        },
+        {
+          "name": "f",
+          "type": "f32",
+          "axes": [
+            "leg",
+            "xz"
+          ],
+          "enabled": true,
+          "unit": "N",
+          "meaning": "Force applied to ground in leg frame",
+          "source": "g_legs.f[][]"
+        },
+        {
+          "name": "tau",
+          "type": "f32",
+          "axes": [
+            "leg",
+            "joint"
+          ],
+          "enabled": true,
+          "unit": "Nm",
+          "meaning": "Joint-side torque",
+          "source": "g_legs.tau[][]"
+        },
+        {
+          "name": "trot_phase",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "cycle",
+          "meaning": "Current gait phase [0,1); 0.75 outside TROT",
+          "accessor": "leg_trot_phase"
+        }
+      ],
+      "owner": "legs",
+      "when": null,
+      "headers": [
+        "app_legs.h"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "chassis",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "enable",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Chassis takes control",
+          "source": "g_chassis.enable"
+        },
+        {
+          "name": "mode_req",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Requested or applied wheel mode: mode_req",
+          "enum": "wheel_mode",
+          "source": "g_chassis.mode_req"
+        },
+        {
+          "name": "mode",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Requested or applied wheel mode: mode",
+          "enum": "wheel_mode",
+          "source": "g_chassis.mode"
+        },
+        {
+          "name": "fwd",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "1",
+          "meaning": "Normalized forward command",
+          "source": "g_chassis.fwd"
+        },
+        {
+          "name": "yaw",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "1",
+          "meaning": "Normalized steering command",
+          "source": "g_chassis.yaw"
+        },
+        {
+          "name": "vmax",
+          "type": "f32",
+          "axes": [],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Output shaft wheel speed limit",
+          "source": "g_chassis.vmax"
+        },
+        {
+          "name": "target",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Ramped wheel speed target",
+          "source": "g_chassis.target[]"
+        },
+        {
+          "name": "vel",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Wheel velocity feedback, forward positive",
+          "source": "g_chassis.vel[]"
+        },
+        {
+          "name": "online_mask",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bitmask",
+          "meaning": "Online wheels bits 0..3 in leg order",
+          "source": "g_chassis.online_mask"
+        },
+        {
+          "name": "running_mask",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bitmask",
+          "meaning": "Running wheels bits 0..3 in leg order",
+          "source": "g_chassis.running_mask"
+        },
+        {
+          "name": "fault",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Latched wheel fault",
+          "enum": "qzb_fault",
+          "source": "g_chassis.fault"
+        }
+      ],
+      "owner": "chassis",
+      "when": null,
+      "headers": [
+        "app_chassis.h"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "motor_shs",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "mode",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Requested mode",
+          "enum": "shs_mode",
+          "source": "g_motorSHS[].mode"
+        },
+        {
+          "name": "active_mode",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Configured mode",
+          "enum": "shs_mode",
+          "source": "g_motorSHS[].active_mode"
+        },
+        {
+          "name": "phase",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Application state",
+          "enum": "shs_phase",
+          "source": "g_motorSHS[].phase"
+        },
+        {
+          "name": "fault",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Fault reason",
+          "enum": "shs_fault",
+          "source": "g_motorSHS[].fault"
+        },
+        {
+          "name": "enable",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Motion requested",
+          "source": "g_motorSHS[].enable"
+        },
+        {
+          "name": "kill",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Shared motor emergency stop",
+          "source": "g_motorSHS_kill"
+        },
+        {
+          "name": "target",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "mode-dependent",
+          "meaning": "Mode 1 rotor torque Nm; 2 rotor turns/s; 3 rotor turns",
+          "source": "g_motorSHS[].target"
+        },
+        {
+          "name": "fb.axis_error",
+          "type": "u32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "bitmask",
+          "meaning": "Axis heartbeat error",
+          "source": "g_motorSHS[].fb.axis_error"
+        },
+        {
+          "name": "fb.state",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Axis heartbeat state",
+          "enum": "axis_state",
+          "source": "g_motorSHS[].fb.state"
+        },
+        {
+          "name": "fb.pos",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "turn",
+          "meaning": "Rotor position",
+          "source": "g_motorSHS[].fb.pos"
+        },
+        {
+          "name": "fb.vel",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "turn/s",
+          "meaning": "Rotor speed",
+          "source": "g_motorSHS[].fb.vel"
+        },
+        {
+          "name": "fb.torque",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "Nm",
+          "meaning": "Reported rotor torque",
+          "source": "g_motorSHS[].fb.torque"
+        },
+        {
+          "name": "fb.rx_count",
+          "type": "u32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "All decoded protocol frames",
+          "source": "g_motorSHS[].fb.rx_count"
+        },
+        {
+          "name": "fb.motor_err",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "flag",
+          "meaning": "Motor error",
+          "source": "g_motorSHS[].fb.motor_err"
+        },
+        {
+          "name": "fb.encoder_err",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "flag",
+          "meaning": "Encoder error",
+          "source": "g_motorSHS[].fb.encoder_err"
+        },
+        {
+          "name": "fb.controller_err",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "flag",
+          "meaning": "Controller error",
+          "source": "g_motorSHS[].fb.controller_err"
+        },
+        {
+          "name": "fb.system_err",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "flag",
+          "meaning": "System error",
+          "source": "g_motorSHS[].fb.system_err"
+        },
+        {
+          "name": "fb.traj_done",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "flag",
+          "meaning": "Trajectory complete",
+          "source": "g_motorSHS[].fb.traj_done"
+        },
+        {
+          "name": "fb.life",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "count",
+          "meaning": "Modulo-256 heartbeat",
+          "source": "g_motorSHS[].fb.life"
+        },
+        {
+          "name": "fb.error",
+          "type": "u64",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "bits",
+          "meaning": "Last requested protocol error",
+          "source": "g_motorSHS[].fb.error"
+        },
+        {
+          "name": "fb.shadow_count",
+          "type": "i32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "count",
+          "meaning": "Multi-turn encoder count",
+          "source": "g_motorSHS[].fb.shadow_count"
+        },
+        {
+          "name": "fb.count_in_cpr",
+          "type": "i32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "count",
+          "meaning": "Single-turn encoder count",
+          "source": "g_motorSHS[].fb.count_in_cpr"
+        },
+        {
+          "name": "fb.iq_set",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "A",
+          "meaning": "Requested iq",
+          "source": "g_motorSHS[].fb.iq_set"
+        },
+        {
+          "name": "fb.iq_meas",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "A",
+          "meaning": "Measured iq",
+          "source": "g_motorSHS[].fb.iq_meas"
+        },
+        {
+          "name": "fb.bus_v",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "V",
+          "meaning": "Bus voltage",
+          "source": "g_motorSHS[].fb.bus_v"
+        },
+        {
+          "name": "fb.bus_i",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "A",
+          "meaning": "Bus current",
+          "source": "g_motorSHS[].fb.bus_i"
+        },
+        {
+          "name": "fb.torque_set",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "Nm",
+          "meaning": "Set torque",
+          "source": "g_motorSHS[].fb.torque_set"
+        },
+        {
+          "name": "fb.elec_power",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "W",
+          "meaning": "Electrical power",
+          "source": "g_motorSHS[].fb.elec_power"
+        },
+        {
+          "name": "fb.mech_power",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": false,
+          "unit": "W",
+          "meaning": "Mechanical power",
+          "source": "g_motorSHS[].fb.mech_power"
+        }
+      ],
+      "owner": "motor_shs",
+      "when": null,
+      "headers": [
+        "app_motorSHS.h"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "motor_qzb",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "enable",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Enable input",
+          "source": "g_motorQZB[].enable"
+        },
+        {
+          "name": "mode",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Requested application mode",
+          "enum": "qzb_mode",
+          "source": "g_motorQZB[].mode"
+        },
+        {
+          "name": "tq",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "Nm",
+          "meaning": "Output shaft torque request",
+          "source": "g_motorQZB[].tq"
+        },
+        {
+          "name": "vel",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Output shaft velocity request",
+          "source": "g_motorQZB[].vel"
+        },
+        {
+          "name": "pos",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "rad",
+          "meaning": "Output shaft angle request",
+          "source": "g_motorQZB[].pos"
+        },
+        {
+          "name": "pos_kp",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "Nm/rad",
+          "meaning": "MIT position stiffness",
+          "source": "g_motorQZB[].pos_kp"
+        },
+        {
+          "name": "pos_kd",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "Nm·s/rad",
+          "meaning": "MIT position damping",
+          "source": "g_motorQZB[].pos_kd"
+        },
+        {
+          "name": "vel_kd",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "Nm·s/rad",
+          "meaning": "Velocity damping",
+          "source": "g_motorQZB[].vel_kd"
+        },
+        {
+          "name": "clear_error",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Clear-error input captured by this iteration",
+          "source": "g_motorQZB[].clear_error"
+        },
+        {
+          "name": "phase",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Application state",
+          "enum": "qzb_phase",
+          "source": "g_motorQZB[].phase"
+        },
+        {
+          "name": "fault",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Fault reason",
+          "enum": "qzb_fault",
+          "source": "g_motorQZB[].fault"
+        },
+        {
+          "name": "active_mode",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "enum",
+          "meaning": "Confirmed protocol parameter 11",
+          "enum": "qzb_protocol",
+          "source": "g_motorQZB[].active_mode"
+        },
+        {
+          "name": "online",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Recent feedback",
+          "source": "g_motorQZB[].online"
+        },
+        {
+          "name": "rx_count",
+          "type": "u32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Processed feedback",
+          "source": "g_motorQZB[].rx_count"
+        },
+        {
+          "name": "tx_busy",
+          "type": "u32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Deferred TX due to busy FIFO",
+          "source": "g_motorQZB[].tx_busy"
+        },
+        {
+          "name": "fb.pos",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "rad",
+          "meaning": "Protocol output-shaft angle saturates at ±12.5 rad",
+          "source": "g_motorQZB[].fb.pos"
+        },
+        {
+          "name": "fb.vel",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "rad/s",
+          "meaning": "Output shaft velocity",
+          "source": "g_motorQZB[].fb.vel"
+        },
+        {
+          "name": "fb.torque",
+          "type": "f32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "Nm",
+          "meaning": "Output shaft torque",
+          "source": "g_motorQZB[].fb.torque"
+        },
+        {
+          "name": "fb.temperature",
+          "type": "i16",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "°C",
+          "meaning": "Feedback temperature byte minus 40",
+          "source": "g_motorQZB[].fb.temperature"
+        },
+        {
+          "name": "fb.status",
+          "type": "u16",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "bits",
+          "meaning": "Protocol status word",
+          "source": "g_motorQZB[].fb.status"
+        },
+        {
+          "name": "fb.error",
+          "type": "u16",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "bits",
+          "meaning": "Protocol error bits",
+          "source": "g_motorQZB[].fb.error"
+        },
+        {
+          "name": "fb.enabled",
+          "type": "u8",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Drive reports enabled",
+          "source": "g_motorQZB[].fb.enabled"
+        },
+        {
+          "name": "fb.count",
+          "type": "u32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Feedback record count",
+          "source": "g_motorQZB[].fb.count"
+        },
+        {
+          "name": "fb.time",
+          "type": "u32",
+          "axes": [
+            "leg"
+          ],
+          "enabled": true,
+          "unit": "ms",
+          "meaning": "Platform tick at feedback reception",
+          "source": "g_motorQZB[].fb.time"
+        },
+        {
+          "name": "kill",
+          "type": "u8",
+          "axes": [],
+          "enabled": false,
+          "unit": "bool",
+          "meaning": "Local QZB emergency stop flag at snapshot time. Shared SHS kill and a latched pending request can also stop the state machine.",
+          "source": "g_motorQZB_kill"
+        }
+      ],
+      "owner": "motor_qzb",
+      "when": null,
+      "headers": [
+        "app_motorQZB.h"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "ctrl",
+      "enabled": true,
+      "hz": 50,
+      "fields": [
+        {
+          "name": "start_err",
+          "type": "u8",
+          "axes": [],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "TIM6 start failed",
+          "source": "g_ctrl.start_err"
+        },
+        {
+          "name": "exec_us",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "us",
+          "meaning": "Preceding completed control function interval, including previous-stat publication and telemetry hooks; sampled at next TIM6 entry",
+          "source": "g_ctrl.exec_us"
+        },
+        {
+          "name": "exec_max_us",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "us",
+          "meaning": "Largest published control function interval through the reported tick, since initialization",
+          "source": "g_ctrl.exec_max_us"
+        },
+        {
+          "name": "task_us",
+          "type": "u16",
+          "axes": [
+            "task"
+          ],
+          "enabled": true,
+          "unit": "us",
+          "meaning": "Task call duration; skipped task zero, saturated at 65535",
+          "source": "g_ctrl.task_us[]"
+        },
+        {
+          "name": "task_max_us",
+          "type": "u16",
+          "axes": [
+            "task"
+          ],
+          "enabled": true,
+          "unit": "us",
+          "meaning": "Historical maximum task call duration, saturated",
+          "source": "g_ctrl.task_max_us[]"
+        },
+        {
+          "name": "overrun_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Cumulative count of measured intervals strictly over the 2 ms cycle budget through the reported tick; saturates at UINT32_MAX",
+          "source": "g_ctrl.overrun_count"
+        },
+        {
+          "name": "tick_count",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Completed control ticks, modulo 2^32",
+          "source": "g_ctrl.tick_count"
+        },
+        {
+          "name": "ms",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "ms",
+          "meaning": "Logical control time advances 2 ms per completed tick",
+          "source": "g_ctrl.ms"
+        }
+      ],
+      "owner": "previous_cycle",
+      "when": null,
+      "headers": [
+        "app_ctrl.h"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "name": "imu",
+      "div": 1,
+      "when": null
+    },
+    {
+      "name": "rc",
+      "div": 5,
+      "when": null
+    },
+    {
+      "name": "legs",
+      "div": 1,
+      "when": null
+    },
+    {
+      "name": "chassis",
+      "div": 1,
+      "when": "APP_WHEEL_ENABLE"
+    },
+    {
+      "name": "motor_shs",
+      "div": 1,
+      "when": null
+    },
+    {
+      "name": "motor_qzb",
+      "div": 1,
+      "when": "APP_WHEEL_ENABLE"
+    }
+  ]
+}

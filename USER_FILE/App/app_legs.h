@@ -1,7 +1,7 @@
 /*
  * 本文件属于 App 应用层，定义四足整机的被动、保持、站立和对角小跑控制接口。
- * 电机接口为 app_motorSHS.h 的 g_motorSHS[]，姿态反馈为 app_imu.h 的 g_imu；依赖 <stdint.h> 与 app_log.h。
- * app_ctrl 依次调用 IMU、整机、电机和记录器任务，每拍 2 ms。
+ * 电机接口为 app_motorSHS.h 的 g_motorSHS[]，姿态反馈为 app_imu.h 的 g_imu；依赖 <stdint.h>。
+ * app_ctrl 依次调用 IMU、整机和电机任务，每拍 2 ms。
  * 腿下标：0 LF 左前、1 RF 右前、2 LB 左后、3 RB 右后；关节下标：0 髋、1 膝。
  * 机体系以各腿髋部为原点，+x 向前、+z 向下；四条腿的腿系 x 均与机体系 x 同向（左右腿机械镜像）。
  * q 使用腿系 rad；p、p_ref 使用机体系 m；f 使用腿系 N，表示足端对地施力；tau 使用关节侧 Nm。
@@ -22,7 +22,6 @@
 #define APP_LEGS_H
 
 #include <stdint.h>
-#include "app_log.h"
 
 #ifndef APP_LEGS_PERIOD_MS
 /* 整机控制调度周期，单位毫秒。 */
@@ -82,7 +81,6 @@ typedef struct {  /* 调试接口：输入由调试器写，输出由 app_legs �
 } legs_debug_t;
 
 extern volatile legs_debug_t g_legs;
-extern const sim_vars_t g_legs_vars;
 
 /* app_legs_init：清空整机状态并设置调试参数默认值
  * 说明：由 app_ctrl 在定时器启动前调用一次，默认保持 PASSIVE。

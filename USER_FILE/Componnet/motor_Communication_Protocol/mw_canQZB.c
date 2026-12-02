@@ -1,6 +1,6 @@
 /* 
  * MW意为“Motor Wire”。即电机总线。这是泉智博的电调通信协议
- * RX 在中断中更新，控制任务通过 mwSHS_snapshot 获取完整快照。 */
+ * RX 在中断中更新，控制任务通过 mwQZB_snapshot 获取完整快照。 */
 #include "mw_canQZB.h"
 #include <string.h>
 
@@ -129,6 +129,18 @@ int mwQZB_get_param(uint8_t bus, uint8_t id, mwQZB_param_t *out)
     if (bus >= MWQZB_BUS_NUM || !s_registered[bus] || !id || id > MWQZB_MAX_ID || !out) return 0;
     uint32_t key = platform_lock();
     *out = s_param[bus][id];
+    platform_unlock(key);
+    return 1;
+}
+
+/* Both feedback frames and parameter acknowledgements can change in the CAN IRQ. */
+int mwQZB_snapshot(uint8_t bus, uint8_t id, mwQZB_feedback_t *fb, mwQZB_param_t *param)
+{
+    if (bus >= MWQZB_BUS_NUM || !s_registered[bus] || !id || id > MWQZB_MAX_ID || !fb || !param)
+        return 0;
+    uint32_t key = platform_lock();
+    *fb = s_fb[bus][id];
+    *param = s_param[bus][id];
     platform_unlock(key);
     return 1;
 }

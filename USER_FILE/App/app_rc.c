@@ -44,31 +44,11 @@ static uint8_t sw2(uint16_t raw) {
     return raw < 1024u ? 0u : 1u;
 }
 
-/* 记录器只读取非 volatile 影子变量，由本任务末尾统一发布。 */
-static struct {
-    uint8_t online, sw_legs, estop, sw_wheel;
-    float stride_cmd;
-} s_rc_log;
-static const sim_var_desc_t s_rc_vars[] = {
-    {"online", SIM_VAR_U8, 0u, &s_rc_log.online},
-    {"sw_mode", SIM_VAR_U8, 0u, &s_rc_log.sw_legs},
-    {"estop", SIM_VAR_U8, 0u, &s_rc_log.estop},
-    {"stride_cmd", SIM_VAR_F32, 0u, &s_rc_log.stride_cmd},
-    {"sw_wheel", SIM_VAR_U8, 0u, &s_rc_log.sw_wheel},
-};
-const sim_vars_t g_rc_vars = {"rc", s_rc_vars, sizeof(s_rc_vars) / sizeof(s_rc_vars[0])};
-
-/* log_snapshot：复制接收统计与记录影子量，避免向记录器暴露 volatile 指针。 */
-static void log_snapshot(void) {
+static void update_rx_stats(void) {
     uint32_t bad, err;
     bsp_sbus_stats(&bad, &err);
     g_rc.bad_count = bad;
     g_rc.err_count = err;
-    s_rc_log.online = g_rc.online;
-    s_rc_log.sw_legs = g_rc.sw_legs;
-    s_rc_log.estop = g_rc.estop;
-    s_rc_log.stride_cmd = g_rc.stride_cmd;
-    s_rc_log.sw_wheel = g_rc.sw_wheel;
 }
 
 /* app_rc_init：复位内部状态及调试接口，不修改整机命令或电机急停。 */
@@ -76,13 +56,15 @@ void app_rc_init(void) {
     memset((void *)&g_rc, 0, sizeof(g_rc));
     memset(&s_rc, 0, sizeof(s_rc));
     s_rc.requested = 0xffu;
+#if APP_WHEEL_ENABLE
     s_rc.wheel_requested = 0xffu;
+#endif
     s_estop_by_rc = 0u;
     g_rc.enable = APP_RC_ENABLE_DEFAULT;
     g_rc.age_ms = UINT32_MAX;
     g_rc.good_age_ms = UINT32_MAX;
     g_rc.init_err = (int8_t)bsp_sbus_init();
-    log_snapshot();
+    update_rx_stats();
 }
 
 /* mode_command：把 SB 三挡档位转换为整机命令。 */
@@ -119,6 +101,7 @@ static void mode_update(uint8_t mode) {
     }
 }
 
+#if APP_WHEEL_ENABLE
 /* SC 与 SB 一样只消费新有效帧；档位与已发布请求分开保存。 */
 static void wheel_update(uint8_t mode) {
     if (mode != s_rc.candidate_wheel) {
@@ -134,12 +117,15 @@ static void wheel_update(uint8_t mode) {
         g_chassis.mode_req = s_rc.wheel_requested;
     }
 }
+#endif
 
 /* 左油门进入小跑后必须拉到底一次；轮速仅跟随已发布的 DRIVE。 */
 static void analog_update(void) {
+#if APP_WHEEL_ENABLE
     const uint8_t drive = s_rc.wheel_requested == CHASSIS_DRIVE;
     g_chassis.fwd = drive ? sbus_norm(g_rc.ch[APP_RC_CH_FWD], APP_RC_DEADBAND) : 0.0f;
     g_chassis.yaw = drive ? sbus_norm(g_rc.ch[APP_RC_CH_YAW], APP_RC_DEADBAND) : 0.0f;
+#endif
     if (g_legs.mode == LEGS_STAND) {
         const float norm = sbus_norm(g_rc.ch[APP_RC_CH_LEG], 0.0f);
         g_legs.stand_z = LEGS_Z_MIN + (norm + 1.0f) * 0.5f * (LEGS_Z_MAX - LEGS_Z_MIN);
@@ -160,21 +146,30 @@ static void sync_switches(uint8_t fresh) {
     if (fresh) {
         s_rc.synced_mode = s_rc.candidate_mode = g_rc.sw_legs;
         s_rc.stable_frames = 0u;
+#if APP_WHEEL_ENABLE
         s_rc.synced_wheel = s_rc.candidate_wheel = g_rc.sw_wheel;
         s_rc.wheel_stable_frames = 0u;
+#endif
     }
-    s_rc.requested = s_rc.wheel_requested = 0xffu;
+    s_rc.requested = 0xffu;
+#if APP_WHEEL_ENABLE
+    s_rc.wheel_requested = 0xffu;
+#endif
     s_rc.stride_armed = 0u;
 }
 
 static void reset_all(void) {
+#if APP_WHEEL_ENABLE
     s_rc.loss_released = 0u;
     s_rc.loss_release_pending = 0u;
+#endif
     leg_command(LEGS_PASSIVE);
     g_legs.stride = 0.0f;
+#if APP_WHEEL_ENABLE
     g_chassis.fwd = g_chassis.yaw = 0.0f;
     g_chassis.mode_req = CHASSIS_OFF;
     app_motorQZB_request_clear();
+#endif
     sync_switches(1u);
 }
 
@@ -255,10 +250,13 @@ void app_rc_tick(void) {
     if (!fresh || (new_frame && !good_frame)) s_rc.reset_state = 0u;
     const uint8_t reset_trigger = new_frame && good_frame && fresh && reset_gesture(now);
     g_rc.online = fresh;
+#if APP_WHEEL_ENABLE
     if (fresh || enable_fall || enable_rise)
         s_rc.loss_release_pending = 0u;
+#endif
     g_rc.stride_cmd = 0.0f;
     if (fresh) s_rc.ever_online = 1u;
+#if APP_WHEEL_ENABLE
     if (enabled) {
         g_chassis.enable = 1u;
         s_rc.chassis_owned = 1u;
@@ -271,35 +269,44 @@ void app_rc_tick(void) {
         g_chassis.enable = 0u;
         s_rc.chassis_owned = 0u;
     }
+#endif
     if (g_legs.mode != s_rc.last_leg_mode || !enabled || !fresh)
         s_rc.stride_armed = 0u;
 
     if (enable_fall) {
         s_estop_by_rc = 0u;
+#if APP_WHEEL_ENABLE
         s_rc.loss_released = 0u;
+#endif
     }
 
     if (enabled && reset_trigger) {
         reset_all();
     } else if (enabled && (enable_rise || (!was_online && fresh))) {
+#if APP_WHEEL_ENABLE
         if (!enable_rise && !was_online && fresh && s_rc.loss_released) {
             app_motorQZB_request_clear();
             s_rc.loss_released = 0u;
         }
+#endif
         /* 使能沿或使能后的首次上线只同步档位，不下发命令，避免调试确认后立即动作。 */
         if (fresh) {
             s_rc.synced_zero = g_rc.sw_zero;
             s_rc.zero_timing = 0u;
         }
         sync_switches(fresh);
+#if APP_WHEEL_ENABLE
         g_chassis.fwd = g_chassis.yaw = 0.0f;
+#endif
         s_rc.loss_handled = fresh ? 0u : 1u;
         if (fresh && g_legs.mode == LEGS_TROT) g_legs.stride = 0.0f;
         s_estop_by_rc = 0u;
     } else if (enabled && fresh) {
         if (new_frame) {
             mode_update(g_rc.sw_legs);
+#if APP_WHEEL_ENABLE
             wheel_update(g_rc.sw_wheel);
+#endif
         }
         if (g_rc.sw_zero == s_rc.synced_zero) {
             s_rc.zero_timing = 0u;
@@ -348,17 +355,22 @@ void app_rc_tick(void) {
     } else if (enabled && s_rc.ever_online && !s_rc.loss_handled) {
         /* 一次离线仅处理一次；收步后由小跑退回站立，不急停，避免落地瘫倒。 */
         g_legs.stride = 0.0f;
+#if APP_WHEEL_ENABLE
         g_chassis.fwd = g_chassis.yaw = 0.0f;
         g_chassis.mode_req = CHASSIS_HOLD;
         s_rc.wheel_requested = 0xffu;
+#endif
         if (g_legs.mode == LEGS_TROT)
             g_legs.cmd = LEGS_STAND;
         g_rc.lost_count++;
         s_rc.loss_handled = 1u;
+#if APP_WHEEL_ENABLE
         s_rc.loss_ms = now;
         s_rc.loss_release_pending = 1u;
+#endif
         s_rc.zero_timing = 0u;
     }
+#if APP_WHEEL_ENABLE
 #if APP_RC_LOSS_RELEASE_MS != 0xFFFFFFFFu
     if (enabled && !fresh && s_rc.loss_release_pending
 #if APP_RC_LOSS_RELEASE_MS != 0u
@@ -370,10 +382,11 @@ void app_rc_tick(void) {
         s_rc.loss_release_pending = 0u;
     }
 #endif
+#endif
     /* 除关闭沿一次性释放自有底盘外，监视拍不写控制量；台架需保持 g_rc.enable=0。 */
     s_rc.last_leg_mode = g_legs.mode;
     s_rc.online = fresh;
     s_rc.enabled = enabled;
     g_rc.ever_online = s_rc.ever_online;
-    log_snapshot();
+    update_rx_stats();
 }

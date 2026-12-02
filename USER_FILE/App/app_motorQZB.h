@@ -1,4 +1,4 @@
-/* 调试器写 g_motorQZB 输入；同一上下文每 2 ms 调用 tick。
+/* 调试器写 g_motorQZB 输入；底盘在 TIM6 写命令，QZB 同拍取每台命令并独占更新输出；CAN IRQ 只写中间件缓存。
  * 发送 FIFO 满逐拍重试，连续忙超时才报 TX 故障；负返回值立即报 TX 故障。 */
 #ifndef APP_MOTORQZB_H
 #define APP_MOTORQZB_H
@@ -89,7 +89,7 @@ typedef struct {
 
 extern volatile app_motorQZB_t g_motorQZB[APP_MOTORQZB_COUNT];
 extern volatile uint8_t g_motorQZB_kill;
-/* 启动期调用，返回 1；内部直接接入 g_motorSHS_kill，不修改共享急停值。 */
+/* 启动期调用，启用轮组返回 1，禁用返回 0；内部直接接入 g_motorSHS_kill，不修改共享急停值。 */
 int app_motorQZB_init(void);
 void app_motorQZB_tick(void);
 /* 临界区内请求四轮清错，复用 clear_error 一次性机制：仅 enable=0 且反馈失能

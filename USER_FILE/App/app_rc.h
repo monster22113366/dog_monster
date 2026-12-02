@@ -1,6 +1,6 @@
 /**
  * 本文件属于 App 应用层，定义 ET07 / RF207S（W.BUS 兼容 SBUS）遥控接口。
- * 依赖 app_log.h 的描述符类型；组合 Bsp SBUS 与纯算法 sbus 组件。
+ * 组合 Bsp SBUS 与纯算法 sbus 组件。
  * 由 app_ctrl 每 10 ms 在 TIM6 中断中调用，排在 app_legs 之前。
  *
  * 遥控器操作说明：
@@ -22,12 +22,9 @@
 #ifndef APP_RC_H
 #define APP_RC_H
 
-#include "app_log.h"
+#include <stdint.h>
 
-#ifndef APP_RC_ENABLE_DEFAULT
-/* 遥控控制默认关闭；调试确认通道后可覆盖为 1。 */
-#define APP_RC_ENABLE_DEFAULT 1u
-#endif
+#include "app_config.h"
 
 #if APP_RC_ENABLE_DEFAULT
 #pragma message("APP_RC_ENABLE_DEFAULT=1: 遥控控制默认使能。")
@@ -113,7 +110,7 @@
 #endif
 
 typedef struct {
-    volatile uint8_t enable;   /* 输入：1 = 遥控器控制整机（写 g_legs / g_chassis / 急停），0 = 只监视（关闭沿释放自有底盘一次，之后不写控制量）；默认 0 */
+    volatile uint8_t enable;   /* 输入：1 = 遥控器控制整机（写 g_legs / g_chassis / 急停），0 = 只监视（关闭沿释放自有底盘一次，之后不写控制量）；上电默认值见 app_config.h */
     int8_t init_err;            /* 输出：bsp_sbus_init 返回值。 */
     uint8_t online;             /* 输出：当前 fresh。 */
     uint8_t ever_online;        /* 输出：曾经 fresh，失控保护的启用条件。 */
@@ -136,7 +133,6 @@ typedef struct {
 } rc_debug_t;
 
 extern volatile rc_debug_t g_rc;
-extern const sim_vars_t g_rc_vars;
 
 /* app_rc_init：在电机初始化后、控制定时器启动前复位遥控状态并启动接收。 */
 void app_rc_init(void);

@@ -30,6 +30,7 @@
 /* USER CODE BEGIN Includes */
 #include "bsp_can.h"
 #include "app_scheduler.h"
+#include "app_config.h"
 
 /* USER CODE END Includes */
 
@@ -107,7 +108,8 @@ int main(void)
   MX_FDCAN3_Init();
   /* USER CODE BEGIN 2 */
   app_can_attach();
-  bsp_can_init();
+  bsp_can_init(BSP_CAN_MASK(BSP_CAN_BUS1) | BSP_CAN_MASK(BSP_CAN_BUS2) |
+               (APP_WHEEL_ENABLE ? BSP_CAN_MASK(BSP_CAN_BUS3) : 0u));
   task_init();
   /* USER CODE END 2 */
 

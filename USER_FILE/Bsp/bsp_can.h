@@ -30,9 +30,11 @@ typedef struct {
     uint32_t bus_off;   /* bus-off 通知次数。 */
 } bsp_can_stats_t;
 
-/* 启动三路总线；CubeMX 的 MX_FDCANx_Init 须已完成。 */
-void bsp_can_init(void);
-/* 非阻塞发送：1 入队，0 FIFO 满，-1 参数或 HAL 错误。 */
+/* 按位掩码启动总线；CubeMX 的 MX_FDCANx_Init 须已完成。 */
+#define BSP_CAN_MASK(bus) (1u << (bus))
+#define BSP_CAN_DISABLED (-2)
+void bsp_can_init(uint8_t enabled_mask);
+/* 非阻塞发送：1 入队，0 FIFO 满，-1 参数或 HAL 错误，-2 总线未启用。 */
 int bsp_can_send(uint8_t bus, const bsp_can_frame_t *frame);
 /* 每路一个接收者，在启动时登记；NULL 表示不投递。回调须同步消费帧。 */
 void bsp_can_set_rx_callback(uint8_t bus, bsp_can_rx_fn callback);

@@ -3,7 +3,7 @@
  * 仅通过 g_motorSHS[] 读取转子位置、速度和电机阶段，并写入力矩模式、使能和目标。
  * 通过 app_imu.h 的 g_imu 读取机身姿态，站立渐变结束后及小跑中按增益修正足端高度。
  * 调试参数及观测量集中在 g_legs；其余跨拍状态集中在 s_legs，组件不访问硬件。
- * 依赖 app_ctrl 控制时基及 app_log 描述符接口。
+ * 依赖 app_ctrl 控制时基。
  */
 #include "app_legs.h"
 #include "app_motorSHS.h"
@@ -122,37 +122,6 @@ static const struct {
 static const leg_geom_t geometry = {LEGS_L1, LEGS_L2, LEGS_L_MIN, LEGS_L_MAX};
 /* Live Watch 唯一公开的整机调试状态。 */
 volatile legs_debug_t g_legs;
-
-/* 二维量按行主序展平，足端位置使用机体系；记录器只读取普通存储快照。 */
-static struct {
-    float p[8], p_ref[8], tau[8], dz[4];
-    uint8_t mode, zeroed, fault;
-} s_legs_log;
-static const sim_var_desc_t s_legs_vars[] = {
-    {"p", SIM_VAR_F32, 8u, s_legs_log.p},
-    {"p_ref", SIM_VAR_F32, 8u, s_legs_log.p_ref},
-    {"tau", SIM_VAR_F32, 8u, s_legs_log.tau},
-    {"mode", SIM_VAR_U8, 0u, &s_legs_log.mode},
-    {"zeroed", SIM_VAR_U8, 0u, &s_legs_log.zeroed},
-    {"fault", SIM_VAR_U8, 0u, &s_legs_log.fault},
-    {"dz", SIM_VAR_F32, 4u, s_legs_log.dz},
-};
-const sim_vars_t g_legs_vars = {"legs", s_legs_vars, sizeof(s_legs_vars) / sizeof(s_legs_vars[0])};
-
-/* log_snapshot：发布本拍实际足端、足端目标、关节力矩、姿态修正与整机状态。 */
-static void log_snapshot(void) {
-    for (uint8_t i = 0u; i < 4u; i++) {
-        for (uint8_t j = 0u; j < 2u; j++) {
-            s_legs_log.p[2u * i + j] = g_legs.p[i][j];
-            s_legs_log.p_ref[2u * i + j] = g_legs.p_ref[i][j];
-            s_legs_log.tau[2u * i + j] = g_legs.tau[i][j];
-        }
-        s_legs_log.dz[i] = g_legs.dz[i];
-    }
-    s_legs_log.mode = g_legs.mode;
-    s_legs_log.zeroed = g_legs.zeroed;
-    s_legs_log.fault = g_legs.fault;
-}
 
 /* 所有可变跨拍状态集中保存，角度为 rad，位置为 m，时间为 s（last_ms 除外）。 */
 static struct {
@@ -304,7 +273,6 @@ void app_legs_init(void) {
     g_legs.att_dz_max = 0.04f;
     /* 控制时基在拍末推进；首拍同样按完整的 2 ms 积分。 */
     s_legs.last_ms = app_ctrl_ms() - APP_CTRL_PERIOD_MS;
-    log_snapshot();
 }
 
 /* app_legs_tick：处理反馈、零位和模式切换，最后统一发布每腿与每电机目标
@@ -499,5 +467,4 @@ void app_legs_tick(void) {
     if (active && s_legs.mode == LEGS_TROT)
         s_legs.first_tick = 0u;
     g_legs.mode = (uint8_t)s_legs.mode;
-    log_snapshot();
 }
