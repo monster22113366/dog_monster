@@ -240,25 +240,8 @@ def generate(schema, out):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', type=Path, default=Path(__file__).with_name('telemetry_config.json'))
-    p.add_argument('--extra-config', type=Path)
     p.add_argument('--compile-commands', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     args = p.parse_args()
     obj = json.loads(args.config.read_text(), object_pairs_hook=unique)
-    flags = effective_flags(args.compile_commands, FLAGS + ('APP_LEGS_NEXT',))
-    next_control = flags.pop('APP_LEGS_NEXT')
-    require(bool(args.extra_config) == bool(next_control), 'NEXT build requires its telemetry registry')
-    if args.extra_config:
-        extra = json.loads(args.extra_config.read_text(), object_pairs_hook=unique)
-        require(set(extra) == {'axes','groups','disable_fields'} and not obj['axes'].keys() & extra['axes'].keys(),
-                'extra telemetry registry')
-        obj['axes'].update(extra['axes'])
-        for group_name, fields in extra['disable_fields'].items():
-            group = next(g for g in obj['groups'] if g['name'] == group_name)
-            require(set(fields) <= {f['name'] for f in group['fields']}, 'unknown disabled field')
-            for field in group['fields']:
-                if field['name'] in fields:
-                    field['enabled'] = False
-        obj['groups'].extend(extra['groups'])
-        flags['APP_LEGS_NEXT'] = next_control
-    generate(validate(obj, flags), args.out)
+    generate(validate(obj, effective_flags(args.compile_commands)), args.out)

@@ -1,3 +1,4 @@
+#include "app_legs_next.h"
 /* Exercise production generator, scheduler hooks, queues, encoder and SEGGER's C ring. */
 #include "telemetry_generated.h"
 #include "telemetry_wire.h"
@@ -12,6 +13,8 @@
 #include <assert.h>
 #include <stdio.h>
 
+AppNextDebug g_next_ctrl;
+AppShsDriveTrace g_shs_drive_trace;
 volatile ctrl_debug_t g_ctrl;
 volatile imu_debug_t g_imu;
 volatile rc_debug_t g_rc;

@@ -144,11 +144,9 @@ static void snapshot(int fault,int pending) {
     input.task.source_armed=g_rc.enable && (input.safety.rc_fresh || enabled);
     input.task.height_ref_m=g_legs.stand_z;
     input.task.height_valid=isfinite(g_legs.stand_z) && g_legs.stand_z>0;
-#if APP_LEGS_NEXT
     input.task.vx_ref_m_s=input.safety.rc_fresh ?
         ctrl_trial_config.gait.speed_max_m_s*g_rc.next_forward : 0;
     input.task.yaw_rate_ref_rad_s=input.safety.rc_fresh ? g_rc.next_yaw : 0;
-#endif
     input.previous_actuation=(input.time.tick_id-accepted.requested_for_tick==1) ?
                                accepted : (CtrlActuatorFeedback){0};
 }

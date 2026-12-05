@@ -6,9 +6,8 @@
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
-		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
-            "cacheVariables": {
-            }
+            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+            "cacheVariables": {}
         },
         {
             "name": "Debug",
@@ -16,16 +15,6 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
             }
-        },
-        {
-            "name": "Legacy",
-            "inherits": "Debug",
-            "cacheVariables": {"APP_LEGS_CONTROLLER": "LEGACY"}
-        },
-        {
-            "name": "Next",
-            "inherits": "Debug",
-            "cacheVariables": {"APP_LEGS_CONTROLLER": "NEXT"}
         },
         {
             "name": "UARTBench",
@@ -62,8 +51,6 @@
             "name": "Debug",
             "configurePreset": "Debug"
         },
-        {"name": "Legacy", "configurePreset": "Legacy"},
-        {"name": "Next", "configurePreset": "Next"},
         {
             "name": "UARTBench",
             "configurePreset": "UARTBench"

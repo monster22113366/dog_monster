@@ -1,6 +1,8 @@
 /* Execute the actual bus adapter, drive state machines and Legs at 500 Hz
- * against eight simulated IDLE drives. The legacy 0x009 stream stays zero. */
+ * against eight simulated IDLE drives. The unsolicited 0x009 stream stays zero. */
 #include "app_ctrl.h"
+#include "app_rc.h"
+#include "bsp_dwt.h"
 #include "app_imu.h"
 #include "app_legs.h"
 #include "app_motorSHS.h"
@@ -11,6 +13,11 @@
 #include <string.h>
 
 volatile imu_debug_t g_imu;
+volatile ctrl_debug_t g_ctrl;
+volatile rc_debug_t g_rc;
+uint32_t bsp_dwt_clock_hz(void) { return 100000000u; }
+uint32_t bsp_dwt_now(void) { return 0; }
+uint32_t bsp_dwt_cycles_to_us(uint32_t n) { return n / 100u; }
 uint32_t mock_primask;
 static bsp_can_rx_fn receive[2];
 static uint32_t now = UINT32_MAX - 80u;

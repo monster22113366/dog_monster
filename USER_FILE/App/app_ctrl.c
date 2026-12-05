@@ -7,9 +7,7 @@
 #include "app_imu.h"
 #include "app_rc.h"
 #include "app_legs.h"
-#if APP_LEGS_NEXT
 #include "app_legs_next.h"
-#endif
 #include "app_chassis.h"
 #include "app_motorSHS.h"
 #include "app_motorQZB.h"
@@ -82,9 +80,7 @@ void app_ctrl_start(void) {
 void app_ctrl_tick(void) {
     const bool timed = s_ctrl_dwt_status == BSP_DWT_READY;
     const uint32_t t0 = timed ? bsp_dwt_now() : 0u;
-#if APP_LEGS_NEXT
     app_legs_next_tick_entry(timed,t0,g_ctrl.tick_count);
-#endif
     telemetry_clock_tick();
     if (s_completed) {
         if (timed) {

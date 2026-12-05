@@ -37,18 +37,17 @@ enable_language(C ASM)
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 
-set(APP_LEGS_CONTROLLER LEGACY CACHE STRING "LEGACY or NEXT")
-set_property(CACHE APP_LEGS_CONTROLLER PROPERTY STRINGS LEGACY NEXT)
-if(APP_LEGS_CONTROLLER STREQUAL "NEXT")
-    set(APP_NEXT_QP_ITERATIONS 160 CACHE STRING "NEXT OSQP iteration limit, offline trial")
-    if(NOT APP_NEXT_QP_ITERATIONS MATCHES "^[1-9][0-9]*$" OR APP_NEXT_QP_ITERATIONS GREATER 4000)
-        message(FATAL_ERROR "APP_NEXT_QP_ITERATIONS must be 1..4000")
-    endif()
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE APP_LEGS_NEXT=1 MWSHS_OBSERVE_IQ=1
-                               APP_NEXT_QP_ITERATIONS=${APP_NEXT_QP_ITERATIONS})
-elseif(NOT APP_LEGS_CONTROLLER STREQUAL "LEGACY")
-    message(FATAL_ERROR "APP_LEGS_CONTROLLER must be LEGACY or NEXT")
+# An existing cache must not silently switch a previously selected controller.
+if(DEFINED APP_LEGS_CONTROLLER)
+    message(FATAL_ERROR "The controller selector was removed. Configure a fresh build directory, or clear APP_LEGS_CONTROLLER explicitly to build the adaptive controller.")
 endif()
+
+set(APP_NEXT_QP_ITERATIONS 160 CACHE STRING "OSQP iteration limit, offline trial")
+if(NOT APP_NEXT_QP_ITERATIONS MATCHES "^[1-9][0-9]*$" OR APP_NEXT_QP_ITERATIONS GREATER 4000)
+    message(FATAL_ERROR "APP_NEXT_QP_ITERATIONS must be 1..4000")
+endif()
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE MWSHS_OBSERVE_IQ=1
+                           APP_NEXT_QP_ITERATIONS=${APP_NEXT_QP_ITERATIONS})
 
 # Optional overrides; defaults live in app_config.h.
 foreach(flag APP_UART_BENCH_ENABLE APP_TELEMETRY_ENABLE APP_WHEEL_ENABLE APP_RC_ENABLE_DEFAULT APP_CHASSIS_IGNORE_LEGS)
@@ -107,9 +106,6 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add sources to executable
-if(APP_LEGS_CONTROLLER STREQUAL "LEGACY")
-    set(legacy_kin USER_FILE/Componnet/leg/leg_kin.c)
-endif()
 set(USER_SOURCES
     USER_FILE/Bsp/bsp_can.c
     USER_FILE/Bsp/bsp_dwt.c
@@ -122,28 +118,23 @@ set(USER_SOURCES
     USER_FILE/App/app_motorSHS.c
     USER_FILE/App/app_motorQZB.c
     USER_FILE/App/app_legs.c
+    USER_FILE/App/app_legs_next.c
     USER_FILE/App/app_chassis.c
     USER_FILE/App/app_imu.c
     USER_FILE/App/app_rc.c
     USER_FILE/App/app_ctrl.c
     USER_FILE/App/app_scheduler.c
     USER_FILE/Componnet/pid/pid.c
-    ${legacy_kin}
-    USER_FILE/Componnet/vmc/vmc.c
-    USER_FILE/Componnet/gait/gait.c
     USER_FILE/Componnet/att/att_est.c
     USER_FILE/Componnet/sbus/sbus.c
     USER_FILE/Componnet/motor_Communication_Protocol/mw_canSHS.c
     USER_FILE/Componnet/motor_Communication_Protocol/mw_canQZB.c
     USER_FILE/Componnet/wheel/wheel_mix.c
 )
-if(APP_LEGS_CONTROLLER STREQUAL "NEXT")
-    add_subdirectory(USER_FILE/Componnet/control)
-    target_link_libraries(${CMAKE_PROJECT_NAME} dog_ctrl_next)
-    list(APPEND USER_SOURCES USER_FILE/App/app_legs_next.c)
-    set_property(SOURCE USER_FILE/App/app_legs_next.c USER_FILE/App/app_legs.c USER_FILE/App/app_ctrl.c
-                 APPEND PROPERTY COMPILE_FLAGS " -fstack-usage")
-endif()
+add_subdirectory(USER_FILE/Componnet/control)
+target_link_libraries(${CMAKE_PROJECT_NAME} dog_ctrl_next)
+set_property(SOURCE USER_FILE/App/app_legs_next.c USER_FILE/App/app_legs.c USER_FILE/App/app_ctrl.c
+             APPEND PROPERTY COMPILE_FLAGS " -fstack-usage")
 if(telemetry_enabled)
     list(APPEND USER_SOURCES USER_FILE/App/telemetry.c
          USER_FILE/Componnet/rtt/SEGGER_RTT.c USER_FILE/Componnet/rtt/SEGGER_RTT_ASM_ARMv7M.S)
@@ -160,8 +151,6 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     USER_FILE/Componnet/rtt
     USER_FILE/Componnet/pid
     USER_FILE/Componnet/leg
-    USER_FILE/Componnet/vmc
-    USER_FILE/Componnet/gait
     USER_FILE/Componnet/att
     USER_FILE/Componnet/sbus
     USER_FILE/Componnet/motor_Communication_Protocol
@@ -186,15 +175,11 @@ set(telemetry_outputs "${telemetry_out}/telemetry_generated.c"
     "${telemetry_out}/telemetry_generated.h" "${telemetry_out}/schema.json")
 if(telemetry_enabled)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    if(APP_LEGS_CONTROLLER STREQUAL "NEXT")
-        set(next_registry "${telemetry_tools}/telemetry_next.json")
-        set(next_registry_arg --extra-config "${next_registry}")
-    endif()
     add_custom_command(OUTPUT ${telemetry_outputs}
         COMMAND "${Python3_EXECUTABLE}" "${telemetry_tools}/generate.py"
-                --compile-commands "${CMAKE_BINARY_DIR}/compile_commands.json" --out "${telemetry_out}" ${next_registry_arg}
+                --compile-commands "${CMAKE_BINARY_DIR}/compile_commands.json" --out "${telemetry_out}"
         DEPENDS "${telemetry_tools}/generate.py" "${telemetry_tools}/protocol.py" "${telemetry_tools}/telemetry_config.json"
-                USER_FILE/App/app_config.h "${CMAKE_BINARY_DIR}/compile_commands.json" ${next_registry}
+                USER_FILE/App/app_config.h "${CMAKE_BINARY_DIR}/compile_commands.json"
         VERBATIM)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${telemetry_out}/telemetry_generated.c")
     set_source_files_properties("${telemetry_out}/telemetry_generated.c" PROPERTIES COMPILE_OPTIONS "-Og")

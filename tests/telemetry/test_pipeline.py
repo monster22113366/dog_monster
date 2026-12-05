@@ -95,8 +95,8 @@ class Pipeline(unittest.TestCase):
 
     def native(self,mode,build):
         dest, binary = build/'telemetry', build/'native'
-        run('cc','-std=c11','-D_edata=fixture_edata',f'-DAPP_WHEEL_ENABLE={mode}','-Itests/telemetry','-I'+str(dest),
-            '-IUSER_FILE/Bsp','-IUSER_FILE/App','-IUSER_FILE/Componnet/rtt',
+        run('cc','-std=c11','-D_edata=fixture_edata','-DMWSHS_OBSERVE_IQ=1',f'-DAPP_WHEEL_ENABLE={mode}','-Itests/telemetry','-I'+str(dest),
+            '-IUSER_FILE/Bsp','-IUSER_FILE/App','-IUSER_FILE/Componnet/control','-IUSER_FILE/Componnet/rtt',
             '-IUSER_FILE/Componnet/motor_Communication_Protocol','tests/telemetry/firmware.c',
             'USER_FILE/App/telemetry.c','USER_FILE/Componnet/rtt/SEGGER_RTT.c',
             dest/'telemetry_generated.c','-o',binary)
@@ -197,7 +197,8 @@ class Pipeline(unittest.TestCase):
             names = {line.split()[0] for line in run('arm-none-eabi-nm','-P','--defined-only',
                                                       build/'dog_test.elf').decode().splitlines()}
             self.assertTrue({'app_legs_tick','app_rc_tick','app_motorSHS_tick','app_motorSHS_kill',
-                             'bsp_dwt_init','_SEGGER_RTT'} <= names)
+                             'bsp_dwt_init','_SEGGER_RTT','ctrl_step','g_next_ctrl'} <= names)
+            self.assertTrue({'vmc_force','vmc_torque','gait_trot_foot'}.isdisjoint(names))
             for name in ('app_chassis_init','app_chassis_tick','app_motorQZB_init','app_motorQZB_tick','qzb_rx'):
                 self.assertEqual(name in names,bool(wheel),name)
             schema = json.loads((build/'telemetry/schema.json').read_text())
@@ -218,7 +219,7 @@ class Pipeline(unittest.TestCase):
                 names = {line.split()[0] for line in symbols}
                 self.assertTrue({'g_ctrl','bsp_dwt_init','app_ctrl_tick','app_motorSHS_tick'} <= names)
                 self.assertEqual('app_motorQZB_tick' in names,bool(wheel))
-                for name in ('_SEGGER_RTT','telemetry_system','isr_slots','telemetry_drain','frame'):
+                for name in ('_SEGGER_RTT','telemetry_system','isr_slots','telemetry_drain','telemetry_wire_id'):
                     self.assertEqual(name in names,bool(enabled),name)
                 self.assertNotIn('main_slots',names)
                 for file in ('telemetry_generated.c','telemetry_generated.h','schema.json'):

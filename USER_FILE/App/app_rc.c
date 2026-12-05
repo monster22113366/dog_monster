@@ -25,7 +25,7 @@ _Static_assert(APP_RC_SWITCH_STABLE > 0u && APP_RC_SWITCH_STABLE <= UINT32_MAX,
 
 volatile rc_debug_t g_rc;
 static struct {
-    uint32_t seq, last_ms, stable_frames, last_retry_ms;
+    uint32_t seq, last_ms, stable_frames;
     uint32_t last_good_ms, reset_first_ms, loss_ms;
     uint8_t loss_release_pending, loss_released;
     uint8_t good_valid, reset_state;
@@ -97,7 +97,6 @@ static void mode_update(uint8_t mode) {
         s_rc.synced_mode = mode;
         s_rc.requested = mode_command(mode);
         leg_command(s_rc.requested);
-        s_rc.last_retry_ms = app_ctrl_ms();
     }
 }
 
@@ -126,7 +125,6 @@ static void analog_update(void) {
     g_chassis.fwd = drive ? sbus_norm(g_rc.ch[APP_RC_CH_FWD], APP_RC_DEADBAND) : 0.0f;
     g_chassis.yaw = drive ? sbus_norm(g_rc.ch[APP_RC_CH_YAW], APP_RC_DEADBAND) : 0.0f;
 #endif
-#if APP_LEGS_NEXT
     const int trot_request=g_legs.cmd==LEGS_TROT && !g_rc.estop && !g_motorSHS_kill;
     if (!trot_request) {
         s_rc.stride_armed=0u;
@@ -134,16 +132,9 @@ static void analog_update(void) {
     }
     /* CH3 belongs to the pending/active TROT request until a real exit. */
     if (g_legs.mode==LEGS_STAND && g_legs.cmd==LEGS_STAND) {
-#else
-    if (g_legs.mode == LEGS_STAND) {
-#endif
         const float norm = sbus_norm(g_rc.ch[APP_RC_CH_LEG], 0.0f);
         g_legs.stand_z = LEGS_Z_MIN + (norm + 1.0f) * 0.5f * (LEGS_Z_MAX - LEGS_Z_MIN);
-    } else if (g_legs.mode == LEGS_TROT
-#if APP_LEGS_NEXT
-               && trot_request
-#endif
-    ) {
+    } else if (g_legs.mode == LEGS_TROT && trot_request) {
         const float norm = sbus_norm(g_rc.ch[APP_RC_CH_LEG], 0.0f);
         float u = 0.0f;
         if (norm <= APP_RC_STRIDE_ZERO_NORM)
@@ -152,11 +143,9 @@ static void analog_update(void) {
             u = (norm + 1.0f) * 0.5f;
         g_rc.stride_cmd = s_rc.stride_armed ? u * APP_RC_STRIDE_MAX : 0.0f;
         g_legs.stride = g_rc.stride_cmd;
-#if APP_LEGS_NEXT
         const float scale=s_rc.stride_armed ? u : 0.0f;
         g_rc.next_forward=scale*sbus_norm(g_rc.ch[APP_RC_CH_FWD],APP_RC_DEADBAND);
         g_rc.next_yaw=-scale*sbus_norm(g_rc.ch[APP_RC_CH_YAW],APP_RC_DEADBAND);
-#endif
     }
 }
 
@@ -243,33 +232,21 @@ void app_rc_tick(void) {
         s_rc.failsafe = frame.failsafe;
         new_frame = 1u;
         g_rc.frames++;
-#if APP_LEGS_NEXT
         good_frame = !frame.lost && !frame.failsafe;
         if (good_frame) {
-#endif
-        for (uint8_t i = 0u; i < SBUS_CH_NUM; i++)
-            g_rc.ch[i] = frame.ch[i];
-#if !APP_LEGS_NEXT
-        good_frame = !frame.lost && !frame.failsafe;
-#endif
-        if (good_frame) {
+            for (uint8_t i = 0u; i < SBUS_CH_NUM; i++)
+                g_rc.ch[i] = frame.ch[i];
             s_rc.last_good_ms = now;
             s_rc.good_valid = 1u;
-        }
 
-#if !APP_LEGS_NEXT
-        /* 单帧丢失不触发；连续丢帧超过 APP_RC_LOST_MS 才失联。 */
-        g_rc.frame_lost += frame.lost;
-#endif
-        g_rc.sw_legs = sbus_switch3(frame.ch[APP_RC_CH_MODE]);
-        g_rc.sw_wheel = sbus_switch3(frame.ch[APP_RC_CH_WHEEL]);
-        g_rc.sw_zero = sw2(frame.ch[APP_RC_CH_ZERO]);
-        const float estop = sbus_norm(frame.ch[APP_RC_CH_ESTOP], 0.0f);
-        if (estop > APP_RC_ESTOP_ON)
-            g_rc.estop = 1u;
-        else if (estop < APP_RC_ESTOP_OFF)
-            g_rc.estop = 0u;
-#if APP_LEGS_NEXT
+            g_rc.sw_legs = sbus_switch3(frame.ch[APP_RC_CH_MODE]);
+            g_rc.sw_wheel = sbus_switch3(frame.ch[APP_RC_CH_WHEEL]);
+            g_rc.sw_zero = sw2(frame.ch[APP_RC_CH_ZERO]);
+            const float estop = sbus_norm(frame.ch[APP_RC_CH_ESTOP], 0.0f);
+            if (estop > APP_RC_ESTOP_ON)
+                g_rc.estop = 1u;
+            else if (estop < APP_RC_ESTOP_OFF)
+                g_rc.estop = 0u;
         } else {
             /* A lost/failsafe payload cannot advance mode, zero or estop release. */
             new_frame=0;
@@ -281,7 +258,6 @@ void app_rc_tick(void) {
 #endif
         }
         g_rc.frame_lost += frame.lost;
-#endif
     }
 
     g_rc.age_ms = s_rc.received ? (uint32_t)(now - s_rc.last_ms) : UINT32_MAX;
@@ -296,9 +272,7 @@ void app_rc_tick(void) {
         s_rc.loss_release_pending = 0u;
 #endif
     g_rc.stride_cmd = 0.0f;
-#if APP_LEGS_NEXT
     g_rc.next_forward=g_rc.next_yaw=0;
-#endif
     if (fresh) s_rc.ever_online = 1u;
 #if APP_WHEEL_ENABLE
     if (enabled) {
@@ -351,45 +325,28 @@ void app_rc_tick(void) {
 #if APP_WHEEL_ENABLE
             wheel_update(g_rc.sw_wheel);
 #endif
-        }
-#if APP_LEGS_NEXT
-        if (new_frame) {
-#endif
-        if (g_rc.sw_zero == s_rc.synced_zero) {
-            s_rc.zero_timing = 0u;
-        } else {
-            if (!s_rc.zero_timing || s_rc.zero_candidate != g_rc.sw_zero) {
-                s_rc.zero_candidate = g_rc.sw_zero;
-                s_rc.zero_start_ms = now;
-                s_rc.zero_timing = 1u;
-            } else if ((uint32_t)(now - s_rc.zero_start_ms) >= APP_RC_ZERO_HOLD_MS) {
-                /* app_legs 还会要求 PASSIVE 且 8 台电机在线；编码器无法判断腿是否真的折叠，
-                 * 操作者须先把腿折叠好再拨 SA。条件不满足时本次拨动作废，不挂起。 */
-                if (g_rc.sw_legs == 0u && g_legs.mode == LEGS_PASSIVE &&
-                    g_rc.estop == 0u && g_motorSHS_kill == 0u) {
-                    g_legs.zero_req = 1u;
-                    g_rc.zero_count++;
-                } else {
-                    g_rc.zero_reject++;
-                }
-                s_rc.synced_zero = g_rc.sw_zero;
+            if (g_rc.sw_zero == s_rc.synced_zero) {
                 s_rc.zero_timing = 0u;
+            } else {
+                if (!s_rc.zero_timing || s_rc.zero_candidate != g_rc.sw_zero) {
+                    s_rc.zero_candidate = g_rc.sw_zero;
+                    s_rc.zero_start_ms = now;
+                    s_rc.zero_timing = 1u;
+                } else if ((uint32_t)(now - s_rc.zero_start_ms) >= APP_RC_ZERO_HOLD_MS) {
+                    /* app_legs 还会要求 PASSIVE 且 8 台电机在线；编码器无法判断腿是否真的折叠，
+                     * 操作者须先把腿折叠好再拨 SA。条件不满足时本次拨动作废，不挂起。 */
+                    if (g_rc.sw_legs == 0u && g_legs.mode == LEGS_PASSIVE &&
+                        g_rc.estop == 0u && g_motorSHS_kill == 0u) {
+                        g_legs.zero_req = 1u;
+                        g_rc.zero_count++;
+                    } else {
+                        g_rc.zero_reject++;
+                    }
+                    s_rc.synced_zero = g_rc.sw_zero;
+                    s_rc.zero_timing = 0u;
+                }
             }
         }
-#if APP_LEGS_NEXT
-        }
-#endif
-#if !APP_LEGS_NEXT
-        if (new_frame && g_rc.sw_legs == 2u &&
-            s_rc.synced_mode == 2u && s_rc.requested == LEGS_TROT &&
-            g_legs.mode == LEGS_STAND && (uint32_t)(now - s_rc.last_retry_ms) >= APP_RC_RETRY_MS) {
-            /* app_legs 的 TROT 门控会改写未接受的命令；若只在拨动沿写一次，快速拨档会丢请求。
-             * 只在开关仍为高档时重试，不会覆盖 Live Watch 对其他模式的写入。
-             */
-            leg_command(LEGS_TROT);
-            s_rc.last_retry_ms = now;
-        }
-#endif
         s_rc.loss_handled = 0u;
         analog_update();
 

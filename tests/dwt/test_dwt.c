@@ -2,6 +2,7 @@
 #include "bsp_dwt.h"
 #include "bsp_tim.h"
 #include "app_ctrl.h"
+#include "app_legs_next.h"
 #include "telemetry.h"
 #include "app_scheduler.h"
 #include <string.h>
@@ -219,3 +220,5 @@ int main(void) {
     test_failed_timing();
     puts("PASS: DWT initialization, wrap, conversion, control deadlines, task saturation and failure handling");
 }
+
+void app_legs_next_tick_entry(int ok, uint32_t now, uint32_t tick) { (void)ok; (void)now; (void)tick; }

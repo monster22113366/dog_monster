@@ -1,11 +1,6 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
-#ifndef APP_LEGS_NEXT
-#define APP_LEGS_NEXT 0
-#endif
-_Static_assert(APP_LEGS_NEXT == 0 || APP_LEGS_NEXT == 1, "invalid APP_LEGS_NEXT");
-
 /* 硬件和遥控安全配置；编译参数可覆盖。 */
 #ifndef APP_WHEEL_ENABLE
 #define APP_WHEEL_ENABLE 0u

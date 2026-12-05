@@ -54,7 +54,6 @@ int main(void) {
     now += APP_RC_LOSS_RELEASE_MS; app_rc_tick();
     good();
     assert(clear_calls == APP_WHEEL_ENABLE);
-#if APP_LEGS_NEXT
     /* The recovered frame synchronizes switches; its high mode cannot
      * request TROT without a new switch edge. */
     assert(g_legs.cmd == LEGS_STAND);
@@ -92,5 +91,4 @@ int main(void) {
     now+=APP_RC_LOST_MS;
     good();
     assert(!g_rc.online && g_rc.next_forward==0 && g_legs.cmd==LEGS_STAND);
-#endif
 }

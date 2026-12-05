@@ -31,7 +31,7 @@ add_executable(next_app_preparation app.c
     ${ROOT}/USER_FILE/Componnet/sbus/sbus.c)
 target_include_directories(next_app_preparation PRIVATE ${ROOT}/USER_FILE/App ${ROOT}/USER_FILE/Bsp
     ${ROOT}/USER_FILE/Componnet/sbus ${ROOT}/USER_FILE/Componnet/motor_Communication_Protocol)
-target_compile_definitions(next_app_preparation PRIVATE CTRL_TEST_CALIBRATED=1 APP_LEGS_NEXT=1 MWSHS_OBSERVE_IQ=1)
+target_compile_definitions(next_app_preparation PRIVATE CTRL_TEST_CALIBRATED=1 MWSHS_OBSERVE_IQ=1)
 target_link_libraries(next_app_preparation PRIVATE dog_ctrl_next)
 add_test(NAME mcu_adapter_preparation COMMAND next_app_preparation)
 add_executable(next_history history.c)
@@ -45,7 +45,7 @@ add_executable(next_recheck recheck.c
     ${ROOT}/USER_FILE/Componnet/sbus/sbus.c)
 target_include_directories(next_recheck PRIVATE ${ROOT}/USER_FILE/App ${ROOT}/USER_FILE/Bsp
     ${ROOT}/USER_FILE/Componnet/sbus ${ROOT}/USER_FILE/Componnet/motor_Communication_Protocol)
-target_compile_definitions(next_recheck PRIVATE APP_LEGS_NEXT=1 APP_WHEEL_ENABLE=0)
+target_compile_definitions(next_recheck PRIVATE APP_WHEEL_ENABLE=0)
 target_link_libraries(next_recheck PRIVATE dog_ctrl_next)
 add_test(NAME af_r1_async_velocity COMMAND next_recheck velocity)
 add_test(NAME af_r2_rc_exchange COMMAND next_recheck radio)

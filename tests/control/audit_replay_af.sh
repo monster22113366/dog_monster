@@ -10,11 +10,15 @@ out=$(realpath "$out")
 ctrl=USER_FILE/Componnet/control
 lib=$host/control/libdog_ctrl_next.a
 common=(-std=c11 -O2 -I"$ctrl" -I"$ctrl/../leg")
-cc "${common[@]}" -I"$ctrl/../vmc" "$ctrl/../vmc/vmc.c" "$audit/R02_R04/check_r02_r04.c" "$lib" -lm -o "$out/R02_R04"
+mkdir -p "$out/legacy-reference"
+for f in vmc.c vmc.h; do
+    git show "66c78ce:USER_FILE/Componnet/vmc/$f" > "$out/legacy-reference/$f"
+done
+cc "${common[@]}" -I"$out/legacy-reference" "$out/legacy-reference/vmc.c" "$audit/R02_R04/check_r02_r04.c" "$lib" -lm -o "$out/R02_R04"
 cc "${common[@]}" -I"$ctrl/third_party/osqp" -I"$ctrl/third_party/osqp/inc/public" "$audit/R03/audit.c" "$lib" -lm -o "$out/R03"
 cc "${common[@]}" "$audit/R05_R06/probe.c" "$lib" -lm -o "$out/R05_R06"
 for fixture in 0 1; do
-    cc "${common[@]}" -DR07_CALIBRATED_FIXTURE="$fixture" -DAPP_LEGS_NEXT=1 -DMWSHS_OBSERVE_IQ=1 \
+    cc "${common[@]}" -DR07_CALIBRATED_FIXTURE="$fixture" -DMWSHS_OBSERVE_IQ=1 \
        -IUSER_FILE/App -IUSER_FILE/Bsp -I"$ctrl/../sbus" -I"$ctrl/../motor_Communication_Protocol" \
        "$audit/R07/integration_mock.c" USER_FILE/App/app_legs_next.c "$ctrl/../sbus/sbus.c" \
        "$lib" -lm -o "$out/R07-$fixture"

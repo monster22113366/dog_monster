@@ -1,7 +1,24 @@
 1. 关键目录：USER_FILE，其它都是cubemx生成的脚手架
+
+## 当前控制器基线
+
+本分支只构建 QP / Swing IK 控制器；`main` 的 `66c78ce` 保留旧控制基线和其工具。旧的 Legacy / Next 构建选择已移除。若沿用旧的 `build/Debug`，首次请执行 `cmake --preset Debug -UAPP_LEGS_CONTROLLER` 清除旧缓存变量，或使用独立的新构建目录。
+
+```sh
+cmake --preset Debug
+cmake --build --preset Debug
+cmake -S tests/control -B build/control-host -G Ninja
+cmake --build build/control-host
+ctest --test-dir build/control-host --output-on-failure
+```
+
+每次采集请使用与 ELF 同次生成的 `build/Debug/telemetry/schema.json`。新版调试量在 `next_control`、`next_torque` 和 `next_drive`，不再发布旧控制器专用的增益或虚拟力占位字段。历史验收报告中的双构建命令适用于返修检查点，不适用于此基线。
+
+本基线仅完成离线验证；实机参数锁保持，不作为实机放行或 S06-B 完成证据。
+
 2. USER_FILE分三层：bsp,component,app。
     - bsp对接硬件
-    - component纯软件算法，与硬件无关。里面包括通信协议，pid，vmc等,供app调用
+    - component纯软件算法，与硬件无关。里面包括通信协议、运动学和新版控制核心等,供app调用
     - app是应用层，大多数采用状态机。app会调用component层的算法，对接bsp的库函数
 3. app层的调用层次
     - app_ctrl和app_scheduler是最上层的任务调度器，负责任务函数的调用
@@ -28,7 +45,7 @@
         - 
 
 8. ROSys 正式通道采用 USB-SWD + RTT
-    - 默认纯四足负载 39,263 B/s。本机 `python3 tools/telemetry/capture.py --name static_test` 自动选用台架优化版 OpenOCD。
+    - 新版载荷按构建生成的 schema 计算，旧版实测吞吐不能直接沿用。本机 `python3 tools/telemetry/capture.py --name static_test` 自动选用台架优化版 OpenOCD。
     - 从编译、人工烧录到采集、重解析、打包及离线测试，见 [Telemetry 使用说明](tools/telemetry/README.md)。
 
 9. UART7 独立实验已冻结
