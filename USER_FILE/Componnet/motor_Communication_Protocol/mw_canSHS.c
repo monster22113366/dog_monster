@@ -131,7 +131,16 @@ void mwSHS_recv(uint8_t bus, const mwSHS_frame_t *frame)
     /* 编码器计数：多圈、单圈，均为 i32 counts。 */
     case MWSHS_CMD_COUNT: read_pair(&m->shadow_count, &m->count_in_cpr, data); break;
     /* 电流：设定值、实测值，单位 A。 */
-    case MWSHS_CMD_IQ: read_pair(&m->iq_set, &m->iq_meas, data); break;
+    case MWSHS_CMD_IQ:
+        read_pair(&m->iq_set, &m->iq_meas, data);
+#if MWSHS_OBSERVE_IQ
+        if (s_ops.rx_clock) {
+            m->iq_rx_cycles=s_ops.rx_clock();
+            ++m->iq_rx_count;
+            m->iq_seen=1;
+        }
+#endif
+        break;
     /* 母线：电压 V、电流 A。 */
     case MWSHS_CMD_BUS: read_pair(&m->bus_v, &m->bus_i, data); break;
     /* 力矩：设定值、实测值，单位 Nm。 */

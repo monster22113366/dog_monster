@@ -13,6 +13,9 @@
 #include "vmc.h"
 #include "gait.h"
 #include "app_ctrl.h"
+#if APP_LEGS_NEXT
+#include "app_legs_next.h"
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -198,6 +201,7 @@ static uint8_t update_feedback(const mwSHS_motor_t fb[8], leg_feedback_t state[4
     return kin_error;
 }
 
+#if !APP_LEGS_NEXT
 /* clamp_tau：关节力矩对称限幅，NaN 输出按零处理；limit 已保证非负。 */
 static float clamp_tau(float tau, float limit) {
     if (isnan(tau))
@@ -250,6 +254,8 @@ static void att_correct(uint8_t on, float dt, float dz[4]) {
     }
 }
 
+#endif
+
 /* app_legs_init：复位整机内部状态与调试接口，设置默认控制参数
  * 参数：无
  * 返回：无
@@ -278,6 +284,9 @@ void app_legs_init(void) {
     g_legs.att_dz_max = 0.04f;
     /* 控制时基在拍末推进；首拍同样按完整的 2 ms 积分。 */
     s_legs.last_ms = app_ctrl_ms() - APP_CTRL_PERIOD_MS;
+#if APP_LEGS_NEXT
+    app_legs_next_init();
+#endif
 }
 
 /* app_legs_tick：处理反馈、零位和模式切换，最后统一发布每腿与每电机目标
@@ -293,7 +302,7 @@ void app_legs_tick(void) {
     if (s_legs.zero_rearm_pending && g_legs.cmd == LEGS_PASSIVE)
         s_legs.zero_rearm_pending = 0u;
 
-    float dt = (uint32_t)(now - s_legs.last_ms) * 0.001f;
+    float dt __attribute__((unused)) = (uint32_t)(now - s_legs.last_ms) * 0.001f;
     s_legs.last_ms = now;
     dt = dt < 0.001f ? 0.001f : (dt > 0.02f ? 0.02f : dt);
 
@@ -382,6 +391,10 @@ void app_legs_tick(void) {
         }
     }
 
+#if APP_LEGS_NEXT
+    g_legs.mode=s_legs.mode=app_legs_next_step(running,motor_fault || !online || kin_error,
+                                              s_legs.zero_rearm_pending);
+#else
     uint8_t requested = g_legs.cmd;
     if (requested > LEGS_TROT) {
         g_legs.fault = LEGS_FAULT_BAD_CMD;
@@ -541,4 +554,5 @@ void app_legs_tick(void) {
     if (active && s_legs.mode == LEGS_TROT)
         s_legs.first_tick = 0u;
     g_legs.mode = (uint8_t)s_legs.mode;
+#endif
 }

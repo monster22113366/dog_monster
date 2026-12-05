@@ -125,6 +125,9 @@ typedef struct {
     uint16_t ch[16];            /* 输出：最近有效帧的原始通道值。 */
     uint8_t sw_legs;            /* 输出：SB 当前原始档位，低/中/高 = 0/1/2。 */
     uint8_t sw_wheel;           /* 输出：SC 当前原始档位，低/中/高 = 0/1/2。 */
+#if APP_LEGS_NEXT
+    float next_forward, next_yaw; /* Signed sticks, qualified by the legacy low-throttle rearm. */
+#endif
     uint8_t sw_zero;            /* 输出：SA 当前档位 0/1。 */
     uint8_t estop;              /* 输出：CH9 按下状态，按 ON/OFF 阈值滞回。 */
     float stride_cmd;          /* 输出：小跑重新武装后的步长命令 m，离线为 0。 */

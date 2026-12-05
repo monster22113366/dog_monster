@@ -55,6 +55,14 @@ typedef struct {
     volatile mwSHS_motor_t fb;        /* 输出：协议层整理的最新反馈；状态机写，调试器或上层读。 */
     volatile app_motorSHS_fault_t fault;    /* 输出：最近故障原因；状态机写，调试器或上层读。 */
 } app_motorSHS_state_t;
+#if MWSHS_OBSERVE_IQ
+typedef struct {
+    float rotor_before_limit[APP_MOTORSHS_NUM], rotor_attempt[APP_MOTORSHS_NUM];
+    uint32_t cycle;
+    uint8_t attempted, enqueued;
+} AppShsDriveTrace;
+extern AppShsDriveTrace g_shs_drive_trace;
+#endif
 extern volatile app_motorSHS_state_t g_motorSHS[APP_MOTORSHS_NUM];
 /* 输入：1 = 一键失能（调试器 Live Watch 可直接写），0 = 解除；解除后需 enable 先回 0 再置 1 才会重新使能。 */
 extern volatile uint8_t g_motorSHS_kill;

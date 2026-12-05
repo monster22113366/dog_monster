@@ -126,10 +126,24 @@ static void analog_update(void) {
     g_chassis.fwd = drive ? sbus_norm(g_rc.ch[APP_RC_CH_FWD], APP_RC_DEADBAND) : 0.0f;
     g_chassis.yaw = drive ? sbus_norm(g_rc.ch[APP_RC_CH_YAW], APP_RC_DEADBAND) : 0.0f;
 #endif
+#if APP_LEGS_NEXT
+    const int trot_request=g_legs.cmd==LEGS_TROT && !g_rc.estop && !g_motorSHS_kill;
+    if (!trot_request) {
+        s_rc.stride_armed=0u;
+        if (g_legs.mode==LEGS_TROT) g_legs.stride=0.0f;
+    }
+    /* CH3 belongs to the pending/active TROT request until a real exit. */
+    if (g_legs.mode==LEGS_STAND && g_legs.cmd==LEGS_STAND) {
+#else
     if (g_legs.mode == LEGS_STAND) {
+#endif
         const float norm = sbus_norm(g_rc.ch[APP_RC_CH_LEG], 0.0f);
         g_legs.stand_z = LEGS_Z_MIN + (norm + 1.0f) * 0.5f * (LEGS_Z_MAX - LEGS_Z_MIN);
-    } else if (g_legs.mode == LEGS_TROT) {
+    } else if (g_legs.mode == LEGS_TROT
+#if APP_LEGS_NEXT
+               && trot_request
+#endif
+    ) {
         const float norm = sbus_norm(g_rc.ch[APP_RC_CH_LEG], 0.0f);
         float u = 0.0f;
         if (norm <= APP_RC_STRIDE_ZERO_NORM)
@@ -138,6 +152,11 @@ static void analog_update(void) {
             u = (norm + 1.0f) * 0.5f;
         g_rc.stride_cmd = s_rc.stride_armed ? u * APP_RC_STRIDE_MAX : 0.0f;
         g_legs.stride = g_rc.stride_cmd;
+#if APP_LEGS_NEXT
+        const float scale=s_rc.stride_armed ? u : 0.0f;
+        g_rc.next_forward=scale*sbus_norm(g_rc.ch[APP_RC_CH_FWD],APP_RC_DEADBAND);
+        g_rc.next_yaw=-scale*sbus_norm(g_rc.ch[APP_RC_CH_YAW],APP_RC_DEADBAND);
+#endif
     }
 }
 
@@ -224,15 +243,24 @@ void app_rc_tick(void) {
         s_rc.failsafe = frame.failsafe;
         new_frame = 1u;
         g_rc.frames++;
+#if APP_LEGS_NEXT
+        good_frame = !frame.lost && !frame.failsafe;
+        if (good_frame) {
+#endif
         for (uint8_t i = 0u; i < SBUS_CH_NUM; i++)
             g_rc.ch[i] = frame.ch[i];
+#if !APP_LEGS_NEXT
         good_frame = !frame.lost && !frame.failsafe;
+#endif
         if (good_frame) {
             s_rc.last_good_ms = now;
             s_rc.good_valid = 1u;
         }
+
+#if !APP_LEGS_NEXT
         /* 单帧丢失不触发；连续丢帧超过 APP_RC_LOST_MS 才失联。 */
         g_rc.frame_lost += frame.lost;
+#endif
         g_rc.sw_legs = sbus_switch3(frame.ch[APP_RC_CH_MODE]);
         g_rc.sw_wheel = sbus_switch3(frame.ch[APP_RC_CH_WHEEL]);
         g_rc.sw_zero = sw2(frame.ch[APP_RC_CH_ZERO]);
@@ -241,6 +269,19 @@ void app_rc_tick(void) {
             g_rc.estop = 1u;
         else if (estop < APP_RC_ESTOP_OFF)
             g_rc.estop = 0u;
+#if APP_LEGS_NEXT
+        } else {
+            /* A lost/failsafe payload cannot advance mode, zero or estop release. */
+            new_frame=0;
+            s_rc.reset_state=0;
+            s_rc.zero_timing=0;
+            s_rc.stable_frames=0;
+#if APP_WHEEL_ENABLE
+            s_rc.wheel_stable_frames=0;
+#endif
+        }
+        g_rc.frame_lost += frame.lost;
+#endif
     }
 
     g_rc.age_ms = s_rc.received ? (uint32_t)(now - s_rc.last_ms) : UINT32_MAX;
@@ -255,6 +296,9 @@ void app_rc_tick(void) {
         s_rc.loss_release_pending = 0u;
 #endif
     g_rc.stride_cmd = 0.0f;
+#if APP_LEGS_NEXT
+    g_rc.next_forward=g_rc.next_yaw=0;
+#endif
     if (fresh) s_rc.ever_online = 1u;
 #if APP_WHEEL_ENABLE
     if (enabled) {
@@ -308,6 +352,9 @@ void app_rc_tick(void) {
             wheel_update(g_rc.sw_wheel);
 #endif
         }
+#if APP_LEGS_NEXT
+        if (new_frame) {
+#endif
         if (g_rc.sw_zero == s_rc.synced_zero) {
             s_rc.zero_timing = 0u;
         } else {
@@ -329,6 +376,10 @@ void app_rc_tick(void) {
                 s_rc.zero_timing = 0u;
             }
         }
+#if APP_LEGS_NEXT
+        }
+#endif
+#if !APP_LEGS_NEXT
         if (new_frame && g_rc.sw_legs == 2u &&
             s_rc.synced_mode == 2u && s_rc.requested == LEGS_TROT &&
             g_legs.mode == LEGS_STAND && (uint32_t)(now - s_rc.last_retry_ms) >= APP_RC_RETRY_MS) {
@@ -338,6 +389,7 @@ void app_rc_tick(void) {
             leg_command(LEGS_TROT);
             s_rc.last_retry_ms = now;
         }
+#endif
         s_rc.loss_handled = 0u;
         analog_update();
 

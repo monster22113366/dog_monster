@@ -37,6 +37,9 @@ typedef struct {
     mwSHS_tx_fn tx;
     mwSHS_lock_fn lock;
     mwSHS_unlock_fn unlock;
+#if MWSHS_OBSERVE_IQ
+    uint32_t (*rx_clock)(void); /* local receive-time clock; units belong to the platform */
+#endif
 } mwSHS_ops_t;
 
 #include <string.h>
@@ -165,6 +168,10 @@ typedef struct {
     uint8_t encoder_ready;      /* Tagged 0x005 reply to encoder.is_ready. */
     uint32_t ready_rx_count, rotor_pos_rx_count, rotor_vel_rx_count;
     float rotor_pos, rotor_vel; /* Tagged encoder estimates, rotor turns and turns/s. */
+#if MWSHS_OBSERVE_IQ
+    uint32_t iq_rx_count, iq_rx_cycles;
+    uint8_t iq_seen;
+#endif
 } mwSHS_motor_t;
 
 /* 发送回调消费通用硬件帧，不得保留栈指针。

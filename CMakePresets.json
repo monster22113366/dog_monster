@@ -18,6 +18,16 @@
             }
         },
         {
+            "name": "Legacy",
+            "inherits": "Debug",
+            "cacheVariables": {"APP_LEGS_CONTROLLER": "LEGACY"}
+        },
+        {
+            "name": "Next",
+            "inherits": "Debug",
+            "cacheVariables": {"APP_LEGS_CONTROLLER": "NEXT"}
+        },
+        {
             "name": "UARTBench",
             "inherits": "Debug",
             "cacheVariables": {
@@ -52,6 +62,8 @@
             "name": "Debug",
             "configurePreset": "Debug"
         },
+        {"name": "Legacy", "configurePreset": "Legacy"},
+        {"name": "Next", "configurePreset": "Next"},
         {
             "name": "UARTBench",
             "configurePreset": "UARTBench"

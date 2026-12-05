@@ -12,6 +12,15 @@
 #include <string.h>
 #include "bsp_can.h"
 #include "bsp_critical.h"
+#if MWSHS_OBSERVE_IQ
+#include "bsp_dwt.h"
+#endif
+
+#if MWSHS_OBSERVE_IQ
+#include "app_ctrl.h"
+AppShsDriveTrace g_shs_drive_trace;
+static unsigned motion_axis=APP_MOTORSHS_NUM;
+#endif
 
 static int shs_tx(uint8_t bus, const mwSHS_frame_t *f)
 {
@@ -20,7 +29,17 @@ static int shs_tx(uint8_t bus, const mwSHS_frame_t *f)
     bf.id = f->id; bf.len = f->len;
     memcpy(bf.data, f->data, sizeof(bf.data));
     bf.extended = f->extended; bf.fd = f->fd; bf.brs = f->brs;
+#if MWSHS_OBSERVE_IQ
+    int result=bsp_can_send(bus,&bf);
+    if (motion_axis<APP_MOTORSHS_NUM && (f->id&31u)==MWSHS_CMD_TORQUE) {
+        memcpy(&g_shs_drive_trace.rotor_attempt[motion_axis],f->data,sizeof(float));
+        g_shs_drive_trace.attempted|=(uint8_t)(1u<<motion_axis);
+        if (result==1) g_shs_drive_trace.enqueued|=(uint8_t)(1u<<motion_axis);
+    }
+    return result;
+#else
     return bsp_can_send(bus, &bf);
+#endif
 }
 
 static void shs_rx(uint8_t bus, const bsp_can_frame_t *bf)
@@ -35,7 +54,11 @@ static void shs_rx(uint8_t bus, const bsp_can_frame_t *bf)
 
 static uint32_t shs_lock(void) { return bsp_critical_enter(); }
 static void shs_unlock(uint32_t key) { bsp_critical_leave(key); }
-static const mwSHS_ops_t s_can_ops = { .tx = shs_tx, .lock = shs_lock, .unlock = shs_unlock };
+static const mwSHS_ops_t s_can_ops = { .tx = shs_tx, .lock = shs_lock, .unlock = shs_unlock
+#if MWSHS_OBSERVE_IQ
+    , .rx_clock=bsp_dwt_now
+#endif
+};
 
 
 #ifndef APP_RX_TIMEOUT_MS
@@ -537,7 +560,17 @@ static void motor_step(motor_ctx_t *c, volatile app_motorSHS_state_t *a, const m
             }
             break;
         }
+#if MWSHS_OBSERVE_IQ
+        if (c->active_mode==APP_SHS_MODE_TORQUE) {
+            const unsigned i=(unsigned)(a-g_motorSHS);
+            motion_axis=i^1u; /* convert SHS knee/hip order to canonical hip/knee */
+            g_shs_drive_trace.rotor_before_limit[motion_axis]=a->target;
+        }
+#endif
         send_motion(b, n, c->active_mode, a->target);
+#if MWSHS_OBSERVE_IQ
+        motion_axis=APP_MOTORSHS_NUM;
+#endif
         break;
     case APP_SHS_PH_SWITCH:
         /* 等待电调确认已空闲，再应用待切换模式；状态迟迟不变则报告切换超时。 */
@@ -593,6 +626,10 @@ finish:
 void app_motorSHS_tick(void) {
     uint32_t now = bsp_millis(); /* 同一拍内所有电机使用同一时间基准。 */
     uint8_t cfg_slot = 1u;
+#if MWSHS_OBSERVE_IQ
+    g_shs_drive_trace.cycle=g_ctrl.tick_count;
+    g_shs_drive_trace.attempted=g_shs_drive_trace.enqueued=0;
+#endif
     if (g_motorSHS_kill) {
         if (!s_estop_on || (uint32_t)(now - s_estop_t) >= APP_IDLE_RESEND_MS) {
             estop_all();

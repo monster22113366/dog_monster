@@ -1,0 +1,33 @@
+#include "ctrl_trial_config.h"
+
+const CtrlConfig ctrl_trial_config={
+    .contact={.touch_on_conf=.75f,.load_min_n=8,.near_ground_m=.018f,.slip_gate_m_s=.18f,
+              .evidence_max_us=30000,.iq_max_us=100000,.load_debounce_us=24000,.static_debounce_us=12000,
+              .iq_kt_nm_a=.18329f,.proxy_damping_m_rad=.02f,.proxy_max_dq_rad_s=1.5f,
+              .proxy_normal_fraction=.65f,.iq_pair_skew_us=26000,.iq_pair_gap_us=90000},
+    .gait={.cadence_lo_hz=1.5f,.cadence_hi_hz=2.2f,.duty_lo01=.58f,.duty_hi01=.65f,
+           .step_max_m=.09f,.swing_height_lo_m=.025f,.swing_height_hi_m=.045f,
+           .search_drop_max_m=.026f,.speed_max_m_s=.4f,.speed_slew_m_s2=.6f,
+           .unload_us=80000,.load_us=85000,.search_max_us=160000},
+    .hip_b_m={{.2f,.142f,0},{.2f,-.142f,0},{-.2f,.142f,0},{-.2f,-.142f,0}},
+    .link_l1_m={.21f,.21f,.21f,.21f},.link_l2_m={.25f,.25f,.25f,.25f},
+    .leg_length_min_m={.136f,.136f,.136f,.136f},.leg_length_max_m={.436f,.436f,.436f,.436f},
+    .fold_q_rad={-.96761f,2.17241f,-.96761f,2.17241f,-.96761f,2.17241f,-.96761f,2.17241f},
+    .gear_ratio={8,8,8,8,8,8,8,8},.rotor_to_joint_sign={1,1,-1,-1,1,1,-1,-1},
+    .leg_x_sign={1,1,1,1},.mass_kg=13.0f,.gravity_m_s2=9.80665f,.nominal_dt_s=.002f,
+    .friction_mu={.45f,.45f,.45f,.45f},.normal_cap_n={85,85,85,85},
+    .swing_kp_nm_per_rad={6,6,6,6,6,6,6,6},.swing_kd_nm_s_per_rad={.2f,.2f,.2f,.2f,.2f,.2f,.2f,.2f},
+    .q_lim_lo_rad={-2.6f,-.8f,-2.6f,-.8f,-2.6f,-.8f,-2.6f,-.8f},
+    .q_lim_hi_rad={1.7f,2.9f,1.7f,2.9f,1.7f,2.9f,1.7f,2.9f},
+    .dq_max_rad_s={5,5,5,5,5,5,5,5},.kp_lin_n_per_m={0,0,240},
+    .kd_lin_n_s_per_m={30,10,35},.kp_rot_nm_per_rad={18,19,0},.kd_rot_nm_s_per_rad={2,2,1},
+    .wrench_weight_diag={1,.5f,6,3,3,1},.wrench_scale={120,120,120,30,30,30},
+    .qp_force_penalty=1e-6f,.qp_delta_penalty=2e-6f,.dls_lambda_m_per_rad=.04f,
+    .max_motor_age_us=20000,.max_imu_age_us=16000,.max_rc_age_us=100000,
+    .max_guard_age_us=20000,.max_tick_gap_us=3500,.support_fz_error_n=15,
+    .support_roll_pitch_error_nm=4,.capacity_reserve01=.10f,.fallback_us=6000,
+    .degrade_exit_us=8000,.passive_lower_us=1200000,
+    .prepare_us=650000,.rise_min_us=800000,.transfer_us=250000,.load_wait_us=750000,
+    .rise_height_min_m=.16f,.rise_height_max_m=.32f,
+    .phys_parameter_valid_bits=CTRL_PARAM_FLAT_GROUND,.parameter_version=1
+};

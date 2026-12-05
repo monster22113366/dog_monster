@@ -1,0 +1,18 @@
+编号,原始根因,修改位置与函数,修复前证据,修复后复验,尚未验证范围,状态
+AR-01,MCU 未填合格承重输入，直接等待四脚 Load,mw_canSHS.c RX，app_legs_next.c snapshot，ctrl_core.c ctrl_step，ctrl_estimate.c load_evidence,R07/run.log;R05_R06/probe.log,startup.csv，宿主站立交接及无负载回落,实际 Iq 代理标定和站起,离线正反例通过
+AR-02,App 准备门控缺时基、RC、轴检查,app_legs_next.c app_legs_next_step，ctrl_core.c PREPARE,R07/run.log,原 R07 反事实失败于 all(1)，当前双 App 夹具通过,驱动真实 READY 及电机响应,离线正反例通过
+AR-03,消费 VMC 高度/速度时忽略有效位,ctrl_support.c desired，ctrl_core.c support_ready,R03/matrices_full.log,next_fixes 无效高度与正常高度重算 Fz,实际退化持续时间,离线正反例通过
+AR-04,步态参数只依赖速度指令,ctrl_adapt.c ctrl_adapt，ctrl_gait.c begin_unloading,R05_R06/probe.log,adaptive-feedback.svg、固定指令九组曲线,闭环整定及实机范围,离线正反例通过
+AR-05,SEARCH 入口及落地未核对 AIR,ctrl_gait.c ctrl_gait,R05_R06/probe.log,gait.csv 无 AIR 失败、可信早/迟落地,机上 Touch/AIR 可靠性,离线正反例通过
+AR-06,新对角低 alpha 可替代失效旧对角,ctrl_gait.c ctrl_gait，ctrl_core.c ctrl_step,R05_R06/probe.log,gait.csv 原支撑失效返回 false、零 admitted,实机故障退出和承载,离线正反例通过
+AR-07,反复消费缓存推进 Load 去抖,ctrl_estimate.c load_evidence 与配对代次判断,R05_R06/probe.log,R05 原旧缓存断言失败，单/双轴异步及老化复验通过,驱动接收时序与配置标定,离线正反例通过
+AR-08,折叠低于 IK 域，起立直跳站高,ctrl_posture.c ctrl_posture_begin/ctrl_posture_ref，ctrl_core.c ctrl_step,R02_R04/independent.log,startup.csv 真值 135.812 mm，第一拍连续，正常与急停,在实际负载下起立,离线正反例通过
+AR-09,DLS 二次投影速限失效，Load 时基从 Touch 开始,ctrl_math.c ctrl_swing，ctrl_gait.c begin_loading,R02_R04/independent.log,R02 合法 DLS/非法当前构型、gait.csv alpha 0→0.00013,退化时真实轨迹及边界，未作全域连续性证明,离线反例通过
+AR-10,预检仅使用阻尼基础力矩,ctrl_support.c ctrl_support_capacity，ctrl_gait.c begin_unloading,R03/matrices.log,R03 守卫由原通过变为拒绝，窄约束与支持力矩复验,有限构型筛选，完整闭环扫描待 S06,离线反例通过
+AR-11,冷/热迭代负载不同，误用不可接受结果,ctrl_qp.c ctrl_osqp_solve，tests/control/replay_budget.py,R03/independent_summary.json,242 帧、160 冷拒绝 2 个、部分更新/迭代故障恢复,有限预算在实际工况下的接受率,离线复验通过
+AR-12,把 W 系 ωz 当 ZYX yaw 速度,ctrl_estimate.c ctrl_estimate,R05_R06/R05.md;probe.log,倾斜纯 roll 姿态没有假 yaw,共同滑移与平移在当前传感合同下不可可靠辨识,离线反例通过
+AR-13,候选在 App 采纳前写入备用历史,ctrl_core.c accept_history，app_legs_next.c app_legs_next_step,R07 报告；核心源码,不确认的 pending 拍未晋升，本拍约束和残差拒绝不合格备用,目标机按实际提交预算与采样时序确认,离线反例通过
+AR-14,NEXT 发布陈旧旧腿字段，并混淆运算、接受和实际下发,tools/telemetry/telemetry_next.json，app_legs_next.c publish，app_motorSHS.c shs_tx/RUN,R09/R09_Telemetry_Review.md,NEXT schema 和构建，旧 schema cmp，Telemetry 17/17,目标机 RTT/CAN 负载与驱动组联校,静态及离线通过
+AR-15,目标机时限、ISR 栈/总线峰值缺少实测,app_legs_next.c 预算判断，app_ctrl_tick 原测时,R08; R09,ARM map、sections、stack-usage、DWT 测试,实际 500 Hz、ISR 嵌套及栈高水位,静态审查完成，待 S07
+AR-16,历史配置的 FK/IK/机械分支混为有效位,ctrl_math.c ctrl_config_valid/ctrl_joints，E04 复算,R02_R04/independent.log,R02 非法参数与 DLS 反例，E04 数据及复算 JSON,真实分支需 S05-B-III 复算，保守动作域未放宽,离线边界通过
+AR-17,NEXT RC 使用不同解锁语义，坏帧会推进业务状态,app_rc.c app_rc_tick/analog_update，app_legs_next.c snapshot,R07 报告,Wheel 两配置两控制路径，死区、坏帧、复连、失联,真实遥控器、人机映射与闭锁验证,离线反例通过

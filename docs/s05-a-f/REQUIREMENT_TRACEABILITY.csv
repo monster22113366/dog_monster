@@ -1,0 +1,32 @@
+需求,原实施依据,原生产调用链,原独立结论,本轮复验,本轮待验证范围
+A00.1冻结/回退,§3/S04.08,"66c78ce, CMakeLists.txt:40–51",完整实现且独立验证通过,基线与工作区冻结，F00,现有工作区变更保留
+A00.2默认LEGACY/互斥,§2/S04.03,"CMakeLists:40–51,140–145 app_legs.c:394–397",完整实现且独立验证通过,默认及显式 Flash/schema cmp,
+A01.1共享C/腿序/轴约定,§4/S04.01–02,control/CMakeLists:1–25 ctrl_math.c:66–99,完整实现且独立验证通过,共享 C 与两构建通过,
+A01.2 FK/IK/J/虚功/工作区,§4/S03运动学,"ctrl_math.c, leg_kin.c",部分实现,R02 6097 点和现有 core 测试,实机机械包络
+A01.3折叠入口,§4/R02.2/S05-B-I,"ctrl_core.c:90–130, ctrl_support.c:7–11",部分实现,startup.csv 第一拍连续,实机起立
+A01.4参数所有权和过期,§4/S04.02,ctrl_trial_config.c:3–29 app_legs_next.c:180–191,已实现但验证不足,名义 13 kg，独立参数锁,机械辨识待 B-III
+A02.1固定维度/Mode2/float32,§5/S04.05,ctrl_qp.c:1–106 osqp_configure.h:10–13,完整实现且独立验证通过,静态工作区 7592 B,
+A02.2在线更新/热启/故障恢复,§5/S04.05,ctrl_qp.c:52–106,完整实现且独立验证通过,部分更新、迭代超限与完整恢复,
+A02.3原始语料与独立数值,§5/S03-B02,tests/control/replay.py ctrl_qp.c,已实现但验证不足,242 帧 warm160/cold160/cold4000,独立 NumPy 分析未复跑
+A03.1机身VMC wrench,§6.1/S03-B01,ctrl_support.c:4–21,实现与设计不一致,无效高度与速度注入检验,滤波和闭环
+A03.2二维力、摩擦与CoM,§6.1/S03-B01,ctrl_support.c:24–105,完整实现且独立验证通过,保留原力基，倾斜测试重算 wrench,
+A03.3 α及基准、最终力矩,§6.3/S03-B03,"ctrl_support.c:53–83 app_legs_next.c:120–124,202–219",部分实现,加载 alpha 从可信 Load 起，基准纳入约束,物理动态实验
+A03.4 Swing两参考PD,§6.2/S03-B03,ctrl_math.c:ctrl_swing,完整实现且独立验证通过,纯速度误差 PD 通过,
+A03.5 DLS与连续性,§6.2–6.3/S03-B03,ctrl_math.c:ctrl_swing ctrl_gait.c:118–158,部分实现,DLS 退化与限速，原 R02 新结果,实际轨迹
+A04.1 KF复用/相对航向,§7/S03-B04,ctrl_estimate.c:33–49 app_imu.c,部分实现,倾斜纯 roll 消除虚假 yaw,长期 yaw 漂移
+A04.2 Touch/Load/Static,§7/S03-B04,"ctrl_estimate.c:12–30,85–135 app_legs_next.c:78–137",部分实现,真实 Iq 路径、配对及独立去抖,代理阈值及方向实测
+A04.3速度高度融合、时效滑移,§7/S03-B04,ctrl_estimate.c:129–204,部分实现,姿态/速度/高度有效位，E04 复算,共同滑移不可辨识
+A04.4 25Hz Iq慢辅,§7/S03-B04,app_legs_next.c:78–137 ctrl_estimate.c,部分实现,使用现有 Iq，不增查询,实际噪声与两轴偏差
+A05.1三模式四脚相位双对角,§8/S03-B03,"ctrl_core.h:21–24 ctrl_gait.c:4–5,86–169",已实现但验证不足,三模式、过渡与对角夹具,
+A05.2状态反馈步态参数,§8/S03-B03,"ctrl_gait.c:38–64,82–85",实现与设计不一致,9 组固定命令反馈与曲线,仿真和整定
+A05.3落点、步态边界提交,§8/S03-B03,"ctrl_gait.c:38–64,122–128",部分实现,卸载边界提交,真实工作空间
+A05.4早迟触地/失触/回撤,§8/S03-B03,ctrl_gait.c:86–169,部分实现,早迟 Touch/AIR/Load，失撑拒绝,动态仿真
+A05.5 起摆容量与1次求解,§8/S04.03,ctrl_support.c:117–161,部分实现,窄约束预检、生产最多一次 solve,预检保守性
+A06.1 TIM6/当前上一拍/单一输出,§9/S04.03,app_ctrl.c:82–123 app_legs.c:394–397,完整实现且独立验证通过,TIM6 静态路径、单一所有者,目标机耗时
+A06.2未放行/急停/失联/入口,§9/S04.03,app_legs_next.c:178–219,部分实现,两套 App 准备、授权和 RC 夹具,实机放行锁闭
+A06.3当前约束备用与退出,§9/S04.04,ctrl_core.c:139–176,部分实现,已接受历史，当前约束备用,实际时基与降级
+A07.1 RTT协议和黄金帧,§10/S04.07,generate.py test_pipeline.py,完整实现且独立验证通过,历史帧、LEGACY schema、Telemetry 17/17,
+A07.2控制诊断和有效性,§10/S04.07,telemetry_next.json app_legs_next.c:150–176,部分实现,NEXT 三组以及稳定事件字段,实际采集压力验证
+A07.3 ELF/MAP与局部优化,§10/S04.06,STM32H723XG_FLASH.ld control/CMakeLists,完整实现且独立验证通过,Debug/局部优化与 RTT off ARM 链接,
+A07.4真实500Hz与峰栈,§10/S04.06–08,app_legs_next.c:186–195 app_ctrl.c:82–123,属于 S06/S07 后续验收范围,函数栈帧静态审查,目标机 S07
+S06/07闭环与实机,S04.08,共享 ctrl_core 输入/输出,属于 S06/S07 后续验收范围,离线工作停在 S05-A-F,S06/S07 待审批

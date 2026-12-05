@@ -67,6 +67,10 @@ class Pipeline(unittest.TestCase):
         for group in config['groups']:
             if group['name'] in ('imu', 'chassis', 'motor_qzb'):
                 group.update(enabled=True, hz=50)
+            if group['name'] == 'imu':
+                for field in group['fields']:
+                    if field['name'] in ('kf_r', 'gyro_raw'):
+                        field['enabled'] = True
         cls.cfg.write_text(json.dumps(config))
         for module in ('generate.py', 'protocol.py'):
             (tools/module).symlink_to(TOOLS/module)

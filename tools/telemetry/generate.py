@@ -24,7 +24,7 @@ def unique(pairs):
     return obj
 
 
-def effective_flags(commands):
+def effective_flags(commands, flags=FLAGS):
     entry = next(c for c in json.loads(commands.read_text()) if c['file'].endswith('/app_ctrl.c'))
     args = shlex.split(entry['command'])
     i = args.index('-o')
@@ -32,10 +32,10 @@ def effective_flags(commands):
     args.remove('-c')
     args.remove(entry['file'])
     probe = '#include "app_config.h"\n' + ''.join(
-        f'#if {flag}\nR06_{flag} 1\n#else\nR06_{flag} 0\n#endif\n' for flag in FLAGS)
+        f'#if {flag}\nR06_{flag} 1\n#else\nR06_{flag} 0\n#endif\n' for flag in flags)
     result = subprocess.check_output(args + ['-E', '-P', '-x', 'c', '-'], input=probe,
                                      text=True, cwd=entry['directory'])
-    return {flag: int(re.search(rf'^R06_{flag} ([01])$', result, re.M)[1]) for flag in FLAGS}
+    return {flag: int(re.search(rf'^R06_{flag} ([01])$', result, re.M)[1]) for flag in flags}
 
 
 IDENT = r'[a-z][a-z0-9_]*'
@@ -240,8 +240,25 @@ def generate(schema, out):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', type=Path, default=Path(__file__).with_name('telemetry_config.json'))
+    p.add_argument('--extra-config', type=Path)
     p.add_argument('--compile-commands', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     args = p.parse_args()
-    generate(validate(json.loads(args.config.read_text(),object_pairs_hook=unique),
-                      effective_flags(args.compile_commands)), args.out)
+    obj = json.loads(args.config.read_text(), object_pairs_hook=unique)
+    flags = effective_flags(args.compile_commands, FLAGS + ('APP_LEGS_NEXT',))
+    next_control = flags.pop('APP_LEGS_NEXT')
+    require(bool(args.extra_config) == bool(next_control), 'NEXT build requires its telemetry registry')
+    if args.extra_config:
+        extra = json.loads(args.extra_config.read_text(), object_pairs_hook=unique)
+        require(set(extra) == {'axes','groups','disable_fields'} and not obj['axes'].keys() & extra['axes'].keys(),
+                'extra telemetry registry')
+        obj['axes'].update(extra['axes'])
+        for group_name, fields in extra['disable_fields'].items():
+            group = next(g for g in obj['groups'] if g['name'] == group_name)
+            require(set(fields) <= {f['name'] for f in group['fields']}, 'unknown disabled field')
+            for field in group['fields']:
+                if field['name'] in fields:
+                    field['enabled'] = False
+        obj['groups'].extend(extra['groups'])
+        flags['APP_LEGS_NEXT'] = next_control
+    generate(validate(obj, flags), args.out)
