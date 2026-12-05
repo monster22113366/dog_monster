@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -57,7 +58,7 @@ def elf_identity(path):
 def check_available(port):
     for comm in Path('/proc').glob('[0-9]*/comm'):
         try:
-            if comm.read_text().strip() == 'openocd':
+            if comm.read_text().strip() in ('openocd', 'openocd-wide', 'openocd-eager'):
                 raise RuntimeError('an OpenOCD instance is already running')
         except (FileNotFoundError, PermissionError, ProcessLookupError):
             continue
@@ -79,6 +80,8 @@ def capture(args):
         raise ValueError('use a short experiment name without path separators')
     if not 1 <= args.port <= 65535:
         raise ValueError('invalid RTT port')
+    if min(args.swd_khz, args.poll_ms) < 1:
+        raise ValueError('SWD clock and RTT polling interval must be positive')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise ValueError('timeout must be finite and positive')
     def git(*cmd):
@@ -93,7 +96,8 @@ def capture(args):
                 elf_sha256=sha,elf_flash_crc32=crc,config=schema['config'],protocol=schema['version'],
                 schema_fingerprint=schema['fingerprint'],control_hz=schema['control_hz'],
                 groups={g['name']:dict(enabled=g['enabled'],hz=g['hz']) for g in schema['groups']},
-                swd_khz=1800,poll_ms=10,rtt_port=args.port,probe_serial=args.serial,
+                swd_khz=args.swd_khz,physical_swd_hz=None,poll_ms=args.poll_ms,
+                openocd=args.openocd,rtt_port=args.port,probe_serial=args.serial,
                 next_system_sequence=None,end_reason='starting',error=None)
     save_json(directory/'metadata.json',meta)
     stopping = None
@@ -113,7 +117,8 @@ def capture(args):
             check_available(args.port)
             cmd = [args.openocd,'-c','gdb_port disabled','-c','tcl_port disabled',
                    '-c','telnet_port disabled','-c','set FIRMWARE_PATH [env R06_ELF]',
-                   '-c',f'set RTT_PORT {args.port}']
+                   '-c',f'set RTT_PORT {args.port}', '-c',f'set SWD_KHZ {args.swd_khz}',
+                   '-c',f'set RTT_POLL_MS {args.poll_ms}']
             env = dict(os.environ,R06_ELF=str(args.elf.resolve()))
             if args.serial:
                 env['R06_SERIAL'] = args.serial
@@ -197,10 +202,15 @@ def capture(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--name',required=True)
-    parser.add_argument('--elf',type=Path,default=ROOT/'build/dog_test.elf')
+    parser.add_argument('--elf',type=Path,default=ROOT/'build/Debug/dog_test.elf')
     parser.add_argument('--schema',type=Path,help='default: telemetry/schema.json beside ELF')
     parser.add_argument('--output',type=Path,default=ROOT/'captures')
-    parser.add_argument('--openocd',default='openocd')
+    lab_openocd = Path.home()/'Projects/swd-performance-lab/bin/openocd-rosys'
+    default_openocd = (os.getenv('ROSYS_OPENOCD') or shutil.which('openocd-rosys') or
+                       (str(lab_openocd) if os.access(lab_openocd, os.X_OK) else 'openocd'))
+    parser.add_argument('--openocd', default=default_openocd)
+    parser.add_argument('--swd-khz',type=int,default=20000,help='requested SWD clock in kHz')
+    parser.add_argument('--poll-ms',type=int,default=10,help='RTT polling interval in milliseconds')
     parser.add_argument('--port',type=int,default=9090)
     parser.add_argument('--serial',help='USB CMSIS-DAP probe serial number')
     parser.add_argument('--timeout',type=float,default=12)

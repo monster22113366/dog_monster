@@ -34,7 +34,7 @@ static void sample_imu(void) {
     for (unsigned i = 0; i < 10; ++i)
         telemetry_sample_task(APP_TASK_IMU);
 }
-static uint8_t ring_bytes[4096];
+static uint8_t ring_bytes[BUFFER_SIZE_UP];
 static unsigned read_ring(void) {
     return SEGGER_RTT_ReadUpBuffer(0, ring_bytes, sizeof(ring_bytes));
 }
@@ -74,10 +74,10 @@ int main(int argc, char **argv) {
     unsigned first_frames = 2u;
     assert(read_ring() == first_frames * (20u + telemetry_payload_size[1]));
     assert(fwrite(ring_bytes, 20u + telemetry_payload_size[1], 1, stdout) == 1);
-    assert(SEGGER_RTT_WriteSkipNoLock(0,ring_bytes,4095) == 1);
+    assert(SEGGER_RTT_WriteSkipNoLock(0,ring_bytes,sizeof(ring_bytes) - 1u) == 1);
     telemetry_drain();
     assert(telemetry_system.rtt_drop[1] == first_frames);
-    assert(read_ring() == 4095);
+    assert(read_ring() == sizeof(ring_bytes) - 1u);
     for (unsigned i = 0; i < 8; ++i) telemetry_drain();
     read_ring();
     sample_imu();

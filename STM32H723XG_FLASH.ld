@@ -185,6 +185,16 @@ SECTIONS
     __bss_end__ = _ebss;
   } >DTCMRAM
 
+  /* DMA1-accessible SRAM1. Owners enable its clock and initialize their data.
+     No KEEP: buffers of unlinked drivers must not consume SRAM. */
+  .dma_buffer (NOLOAD) : ALIGN(32)
+  {
+    __dma_buffer_start__ = .;
+    *(.dma_buffer .dma_buffer.*)
+    . = ALIGN(32);
+    __dma_buffer_end__ = .;
+  } >RAM_D2
+
   /* User_heap_stack section, used to check that there is enough RAM left */
   ._user_heap_stack :
   {

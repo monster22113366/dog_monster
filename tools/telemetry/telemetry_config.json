@@ -321,7 +321,7 @@
       "id": 1,
       "name": "imu",
       "enabled": true,
-      "hz": 50,
+      "hz": 100,
       "fields": [
         {
           "name": "init_err",
@@ -336,7 +336,7 @@
           "name": "kf_r",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "rad²",
           "meaning": "KF angle measurement noise",
           "source": "g_imu.kf_r"
@@ -376,7 +376,7 @@
           "axes": [
             "xyz"
           ],
-          "enabled": true,
+          "enabled": false,
           "unit": "rad/s",
           "meaning": "Body angular rate before bias subtraction",
           "source": "g_imu.gyro_raw[]"
@@ -421,7 +421,7 @@
       "id": 2,
       "name": "rc",
       "enabled": true,
-      "hz": 50,
+      "hz": 100,
       "fields": [
         {
           "name": "enable",
@@ -445,7 +445,7 @@
           "name": "ever_online",
           "type": "u8",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "bool",
           "meaning": "Receiver has been online",
           "source": "g_rc.ever_online"
@@ -472,7 +472,7 @@
           "name": "init_err",
           "type": "i8",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "code",
           "meaning": "SBUS initialization result",
           "source": "g_rc.init_err"
@@ -481,7 +481,7 @@
           "name": "frames",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "count",
           "meaning": "Accepted receiver frames",
           "source": "g_rc.frames"
@@ -490,7 +490,7 @@
           "name": "lost_count",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "count",
           "meaning": "Link losses after online",
           "source": "g_rc.lost_count"
@@ -499,7 +499,7 @@
           "name": "frame_lost",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "count",
           "meaning": "Receiver lost-frame indications",
           "source": "g_rc.frame_lost"
@@ -508,7 +508,7 @@
           "name": "bad_count",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "count",
           "meaning": "SBUS bad frames",
           "source": "g_rc.bad_count"
@@ -517,7 +517,7 @@
           "name": "err_count",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "count",
           "meaning": "UART errors",
           "source": "g_rc.err_count"
@@ -526,7 +526,7 @@
           "name": "reset_count",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "count",
           "meaning": "Completed reset gestures",
           "source": "g_rc.reset_count"
@@ -553,7 +553,7 @@
           "name": "age_ms",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "ms",
           "meaning": "Age of last frame; UINT32_MAX before first frame",
           "source": "g_rc.age_ms"
@@ -562,7 +562,7 @@
           "name": "good_age_ms",
           "type": "u32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "ms",
           "meaning": "Age of last good frame; UINT32_MAX before first good frame",
           "source": "g_rc.good_age_ms"
@@ -573,7 +573,7 @@
           "axes": [
             "channel"
           ],
-          "enabled": true,
+          "enabled": false,
           "unit": "SBUS raw",
           "meaning": "Receiver channel order",
           "source": "g_rc.ch[]"
@@ -592,7 +592,7 @@
           "name": "sw_wheel",
           "type": "u8",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "switch",
           "meaning": "SC switch low / middle / high",
           "enum": "wheel_mode",
@@ -602,7 +602,7 @@
           "name": "stride_cmd",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "m",
           "meaning": "Armed trot stride command",
           "source": "g_rc.stride_cmd"
@@ -618,7 +618,7 @@
       "id": 3,
       "name": "legs",
       "enabled": true,
-      "hz": 50,
+      "hz": 500,
       "fields": [
         {
           "name": "cmd",
@@ -657,6 +657,26 @@
           "unit": "bool",
           "meaning": "Folded reference recorded",
           "source": "g_legs.zeroed"
+        },
+        {
+          "name": "zero_seq",
+          "type": "u32",
+          "axes": [],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Successful zero calibration count",
+          "source": "g_legs.zero_seq"
+        },
+        {
+          "name": "zero_pos0",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "turn",
+          "meaning": "Recorded folded rotor reference",
+          "source": "g_legs.zero_pos0[]"
         },
         {
           "name": "fault",
@@ -735,7 +755,7 @@
           "name": "hold_kp",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "Nm/rad",
           "meaning": "Hold joint stiffness",
           "source": "g_legs.hold_kp"
@@ -744,7 +764,7 @@
           "name": "hold_kd",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "Nm·s/rad",
           "meaning": "Hold joint damping",
           "source": "g_legs.hold_kd"
@@ -762,7 +782,7 @@
           "name": "period",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "s",
           "meaning": "Gait period",
           "source": "g_legs.period"
@@ -771,7 +791,7 @@
           "name": "stride",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "m",
           "meaning": "Gait stride",
           "source": "g_legs.stride"
@@ -780,7 +800,7 @@
           "name": "height",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "m",
           "meaning": "Swing height",
           "source": "g_legs.height"
@@ -789,7 +809,7 @@
           "name": "att_kp",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "1",
           "meaning": "Attitude proportional gain",
           "source": "g_legs.att_kp"
@@ -798,7 +818,7 @@
           "name": "att_ki",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "1/s",
           "meaning": "Attitude integral gain",
           "source": "g_legs.att_ki"
@@ -807,7 +827,7 @@
           "name": "att_kd",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "s",
           "meaning": "Attitude derivative gain",
           "source": "g_legs.att_kd"
@@ -816,7 +836,7 @@
           "name": "att_dz_max",
           "type": "f32",
           "axes": [],
-          "enabled": true,
+          "enabled": false,
           "unit": "m",
           "meaning": "Vertical attitude correction limit",
           "source": "g_legs.att_dz_max"
@@ -898,7 +918,7 @@
           "axes": [
             "leg"
           ],
-          "enabled": true,
+          "enabled": false,
           "unit": "cycle",
           "meaning": "Current gait phase [0,1); 0.75 outside TROT",
           "accessor": "leg_trot_phase"
@@ -913,7 +933,7 @@
     {
       "id": 4,
       "name": "chassis",
-      "enabled": true,
+      "enabled": false,
       "hz": 50,
       "fields": [
         {
@@ -1033,7 +1053,7 @@
       "id": 5,
       "name": "motor_shs",
       "enabled": true,
-      "hz": 50,
+      "hz": 500,
       "fields": [
         {
           "name": "mode",
@@ -1070,6 +1090,17 @@
           "meaning": "Application state",
           "enum": "shs_phase",
           "source": "g_motorSHS[].phase"
+        },
+        {
+          "name": "encoder_valid",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Encoder feedback freshness valid",
+          "source": "g_motorSHS[].encoder_valid"
         },
         {
           "name": "fault",
@@ -1138,6 +1169,39 @@
           "source": "g_motorSHS[].fb.state"
         },
         {
+          "name": "rotor_valid",
+          "type": "u8",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "bool",
+          "meaning": "Valid Legs feedback: tagged estimates before RUN, verified 0x009 handover in RUN",
+          "source": "g_motorSHS[].rotor_valid"
+        },
+        {
+          "name": "fb.rotor_pos",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "turn",
+          "meaning": "Encoder pos_estimate from tagged 0x005 endpoint 372, used by Legs before RUN",
+          "source": "g_motorSHS[].fb.rotor_pos"
+        },
+        {
+          "name": "fb.rotor_vel",
+          "type": "f32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "turn/s",
+          "meaning": "Encoder vel_estimate from tagged 0x005 endpoint 378, used by Legs before RUN",
+          "source": "g_motorSHS[].fb.rotor_vel"
+        },
+        {
           "name": "fb.pos",
           "type": "f32",
           "axes": [
@@ -1165,7 +1229,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": true,
+          "enabled": false,
           "unit": "Nm",
           "meaning": "Reported rotor torque",
           "source": "g_motorSHS[].fb.torque"
@@ -1182,12 +1246,23 @@
           "source": "g_motorSHS[].fb.rx_count"
         },
         {
+          "name": "fb.encoder_rx_count",
+          "type": "u32",
+          "axes": [
+            "motor"
+          ],
+          "enabled": true,
+          "unit": "count",
+          "meaning": "Decoded encoder feedback frames",
+          "source": "g_motorSHS[].fb.encoder_rx_count"
+        },
+        {
           "name": "fb.motor_err",
           "type": "u8",
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "flag",
           "meaning": "Motor error",
           "source": "g_motorSHS[].fb.motor_err"
@@ -1198,7 +1273,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "flag",
           "meaning": "Encoder error",
           "source": "g_motorSHS[].fb.encoder_err"
@@ -1209,7 +1284,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "flag",
           "meaning": "Controller error",
           "source": "g_motorSHS[].fb.controller_err"
@@ -1220,7 +1295,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "flag",
           "meaning": "System error",
           "source": "g_motorSHS[].fb.system_err"
@@ -1242,7 +1317,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "count",
           "meaning": "Modulo-256 heartbeat",
           "source": "g_motorSHS[].fb.life"
@@ -1286,7 +1361,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "A",
           "meaning": "Requested iq",
           "source": "g_motorSHS[].fb.iq_set"
@@ -1297,7 +1372,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "A",
           "meaning": "Measured iq",
           "source": "g_motorSHS[].fb.iq_meas"
@@ -1308,7 +1383,7 @@
           "axes": [
             "motor"
           ],
-          "enabled": false,
+          "enabled": true,
           "unit": "V",
           "meaning": "Bus voltage",
           "source": "g_motorSHS[].fb.bus_v"
@@ -1367,7 +1442,7 @@
     {
       "id": 6,
       "name": "motor_qzb",
-      "enabled": true,
+      "enabled": false,
       "hz": 50,
       "fields": [
         {
@@ -1658,7 +1733,7 @@
       "id": 7,
       "name": "ctrl",
       "enabled": true,
-      "hz": 50,
+      "hz": 100,
       "fields": [
         {
           "name": "start_err",

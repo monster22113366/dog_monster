@@ -58,7 +58,7 @@ typedef enum {
     MWSHS_CMD_HEARTBEAT=0x01,    /* 心跳，电调周期上报。 */
     MWSHS_CMD_ESTOP=0x02,        /* 急停，下行；需清错误才能恢复。 */
     MWSHS_CMD_ERROR=0x03,        /* 查询错误，请求-应答；请求 B0 为错误类型。 */
-    MWSHS_CMD_RXSDO=0x04,        /* SDO 访问，下行；B0 为 0 读/1 写，B1~B2 端点号 u16，B4~B7 值；读结果由 0x005 回复，不解析。 */
+    MWSHS_CMD_RXSDO=0x04,        /* SDO 访问，下行；B0 为 0 读/1 写，B1~B2 端点号 u16，B4~B7 值；读结果由 0x005 回复。 */
     MWSHS_CMD_TXSDO=0x05,        /* SDO 回复，上行；应答 0x004 读请求，格式同 0x004；不解析。 */
     MWSHS_CMD_NODE_ID=0x06,      /* 设节点号，下行；B0~B3 u32；本工程用上位机设置。 */
     MWSHS_CMD_STATE=0x07,        /* 设轴状态，下行。 */
@@ -122,6 +122,14 @@ typedef enum {
     MWSHS_INPUT_TORQUE_RAMP=6  /* 力矩斜坡，斜率端点 torque_ramp_rate。 */
 } mwSHS_input_t;
 
+/* Vendor endpoint_4.2.55.json. Use the encoder endpoints only after the
+ * application verifies HW 4.2.55 / FW 0.6.5 unreleased=1 on this node.
+ * Version endpoints 6..12 are common to the supplied endpoint tables. */
+enum {
+    MWSHS_EP_HW_MAJOR = 6, MWSHS_EP_FW_UNRELEASED = 12,
+    MWSHS_EP_ENCODER_READY = 366, MWSHS_EP_ROTOR_POS = 372, MWSHS_EP_ROTOR_VEL = 378
+};
+
 /* 节点状态缓存；请求-应答型字段保存最近一次回包，发出请求后不会立即更新。 */
 typedef struct {
     uint32_t axis_error;    /* 0x001 B0~B3 轴错误码，非 0 表示故障。 */
@@ -150,6 +158,13 @@ typedef struct {
     uint32_t rx_count;     /* 成功解析帧数，所有 cmd 共用；初始化后只增不减，可回绕。
                            * 用于在线检测，一段时间不变即判定离线。
                            */
+    uint32_t encoder_rx_count; /* 成功解析 0x009 编码器反馈的次数。 */
+    uint32_t heartbeat_rx_count;
+    uint32_t version_rx_count, version_value;
+    uint16_t version_endpoint;
+    uint8_t encoder_ready;      /* Tagged 0x005 reply to encoder.is_ready. */
+    uint32_t ready_rx_count, rotor_pos_rx_count, rotor_vel_rx_count;
+    float rotor_pos, rotor_vel; /* Tagged encoder estimates, rotor turns and turns/s. */
 } mwSHS_motor_t;
 
 /* 发送回调消费通用硬件帧，不得保留栈指针。
@@ -294,6 +309,13 @@ static inline void mwSHS_reboot(uint8_t b, uint8_t n)
  */
 static inline void mwSHS_save_config(uint8_t b, uint8_t n)
 { mwSHS_send(b, n, MWSHS_CMD_SAVE, NULL, 0); }
+/* 0x004 read, opcode zero, LE endpoint ID. 0x005 replies echo the endpoint. */
+static inline void mwSHS_read_endpoint(uint8_t b, uint8_t n, uint16_t endpoint)
+{
+    const uint8_t request[3] = {0u, (uint8_t)endpoint, (uint8_t)(endpoint >> 8)};
+    mwSHS_send(b, n, MWSHS_CMD_RXSDO, request, sizeof(request));
+}
+
 /* mwSHS_request：发送 8 字节全 0 查询帧
  * 参数：b、n 为总线号、节点号；cmd 为查询命令码
  * 返回：无

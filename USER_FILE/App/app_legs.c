@@ -139,6 +139,10 @@ static struct {
     float z_cur;               /* 限幅限速后的名义高度，仅 STAND 推进。 */
     float last_p_ref[4][2];    /* 上一拍腿系目标，用于数值求导。 */
     uint8_t first_tick;
+    uint32_t last_rotor_valid_ms;
+    uint8_t waiting_zero_samples;
+    uint32_t zero_pos_rx[8], zero_vel_rx[8]; /* Receipt counters at calibration request. */
+    uint8_t zero_rearm_pending; /* 校准成功后，等待后续 PASSIVE 控制拍。 */
     float att_i[2];            /* 姿态积分 {roll, pitch}，rad·s。 */
 } s_legs;
 
@@ -254,6 +258,7 @@ static void att_correct(uint8_t on, float dt, float dz[4]) {
 void app_legs_init(void) {
     memset((void *)&g_legs, 0, sizeof(g_legs));
     memset(&s_legs, 0, sizeof(s_legs));
+    g_legs.zero_req = 1u; /* 上电或 MCU 复位后自动请求折叠零位校准。 */
     /* 仿真显示后移 20 mm 可降低姿态/膝关节峰值；质心待实测确认。 */
     g_legs.stand_x = -0.02f;
     g_legs.stand_z = 0.28f;
@@ -283,6 +288,11 @@ void app_legs_init(void) {
  */
 void app_legs_tick(void) {
     const uint32_t now = app_ctrl_ms();
+
+    /* 只有校准完成后的后续控制拍，才允许确认 PASSIVE。 */
+    if (s_legs.zero_rearm_pending && g_legs.cmd == LEGS_PASSIVE)
+        s_legs.zero_rearm_pending = 0u;
+
     float dt = (uint32_t)(now - s_legs.last_ms) * 0.001f;
     s_legs.last_ms = now;
     dt = dt < 0.001f ? 0.001f : (dt > 0.02f ? 0.02f : dt);
@@ -293,6 +303,12 @@ void app_legs_tick(void) {
     for (uint8_t i = 0u; i < 8u; i++) {
         memcpy(&fb[i], (const void *)&g_motorSHS[i].fb, sizeof(fb[i]));
         const app_motorSHS_phase_t phase = g_motorSHS[i].phase;
+        /* Preserve the original paired 0x009 RUN feedback. While disabled
+         * or waiting for closed-loop confirmation, use tagged SDO values. */
+        if (phase != APP_SHS_PH_RUN) {
+            fb[i].pos = fb[i].rotor_pos;
+            fb[i].vel = fb[i].rotor_vel;
+        }
         if (phase == APP_SHS_PH_OFFLINE)
             online = 0u;
         if (phase != APP_SHS_PH_RUN)
@@ -301,15 +317,69 @@ void app_legs_tick(void) {
             motor_fault = 1u;
     }
 
-    uint8_t kin_error = g_legs.zeroed ? update_feedback(fb, state) : 0u;
-    if (g_legs.zero_req && s_legs.mode == LEGS_PASSIVE && online) {
-        for (uint8_t i = 0u; i < 8u; i++)
-            s_legs.pos0[i] = fb[i].pos;
-        g_legs.zeroed = 1u;
-        g_legs.zero_req = 0u;
-        g_legs.fault = LEGS_FAULT_NONE;
-        /* 零位与模式请求可在同一拍到达，立即重算，避免入口捕获旧坐标。 */
+    uint8_t rotor_valid = 1u, profiles_verified = 1u;
+    uint8_t zero_ready = online && !g_motorSHS_kill && g_legs.cmd == LEGS_PASSIVE;
+    for (uint8_t i = 0; i < 8u; ++i) {
+        if (!g_motorSHS[i].profile_verified) profiles_verified = 0u;
+        if (!g_motorSHS[i].rotor_valid)
+            rotor_valid = 0u;
+        if (g_motorSHS[i].phase != APP_SHS_PH_IDLE || g_motorSHS[i].enable ||
+            fb[i].state != MWSHS_STATE_IDLE || fb[i].axis_error || fb[i].motor_err ||
+            fb[i].encoder_err || fb[i].controller_err || fb[i].system_err)
+            zero_ready = 0u;
+    }
+    /* A lost reference (including a possible drive reboot) requires an
+     * explicit folded calibration. Do not re-zero at an unknown pose. */
+    if (rotor_valid) s_legs.last_rotor_valid_ms = now;
+    /* Block actuation immediately on missing feedback. Retain only the
+     * stored reference during the normal RUN -> IDLE SDO reacquisition. */
+    if (g_legs.zeroed && (!profiles_verified || !online || (uint32_t)(now - s_legs.last_rotor_valid_ms) > 100u)) {
+        g_legs.zeroed = 0u;
+        g_legs.fault = LEGS_FAULT_MOTOR;
+    }
+    uint8_t kin_error = g_legs.zeroed && (!rotor_valid || update_feedback(fb, state));
+    zero_ready = zero_ready && rotor_valid && g_legs.zero_req && s_legs.mode == LEGS_PASSIVE;
+    if (zero_ready) {
+        for (uint8_t i = 0; i < 8u; ++i) {
+            if (!s_legs.waiting_zero_samples) {
+                s_legs.zero_pos_rx[i] = fb[i].rotor_pos_rx_count;
+                s_legs.zero_vel_rx[i] = fb[i].rotor_vel_rx_count;
+            }
+            if (s_legs.zero_pos_rx[i] == fb[i].rotor_pos_rx_count ||
+                s_legs.zero_vel_rx[i] == fb[i].rotor_vel_rx_count)
+                zero_ready = 0u;
+        }
+        s_legs.waiting_zero_samples = 1u;
+    } else {
+        s_legs.waiting_zero_samples = 0u;
+    }
+    /* 零位校准前清除失能电机的看门狗超时故障。 */
+    if (g_legs.zero_req && s_legs.mode == LEGS_PASSIVE && !g_motorSHS_kill) {
+        for (uint8_t i = 0u; i < 8u; i++) {
+            if (fb[i].axis_error == 0x800u)
+                app_motorSHS_clear_watchdog(i);
+        }
+    }
+
+    if (zero_ready) {
+        s_legs.waiting_zero_samples = 0u;
+        for (uint8_t i = 0u; i < 8u; i++) {
+            s_legs.pos0[i] = fb[i].rotor_pos;
+            g_legs.zero_pos0[i] = s_legs.pos0[i];
+        }
+        /* 校准当拍保持内部 PASSIVE，不覆盖外部命令；
+         * 若外部请求了 STAND/TROT，必须等待其主动切回 PASSIVE。
+         */
         kin_error = update_feedback(fb, state);
+        g_legs.zeroed = !kin_error;
+        if (g_legs.zeroed) {
+            ++g_legs.zero_seq;
+            s_legs.zero_rearm_pending = 1u;
+            g_legs.zero_req = 0u;
+            g_legs.fault = LEGS_FAULT_NONE;
+        } else {
+            g_legs.fault = LEGS_FAULT_KIN;
+        }
     }
 
     uint8_t requested = g_legs.cmd;
@@ -317,6 +387,10 @@ void app_legs_tick(void) {
         g_legs.fault = LEGS_FAULT_BAD_CMD;
         requested = (uint8_t)s_legs.mode;
         g_legs.cmd = requested;
+    }
+    if (requested != LEGS_PASSIVE && s_legs.zero_rearm_pending) {
+        requested = LEGS_PASSIVE;
+        g_legs.cmd = LEGS_PASSIVE;
     }
     if (requested != LEGS_PASSIVE && !g_legs.zeroed) {
         g_legs.fault = LEGS_FAULT_NOT_ZEROED;

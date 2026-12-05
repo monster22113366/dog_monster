@@ -38,7 +38,7 @@ enable_language(C ASM)
 add_executable(${CMAKE_PROJECT_NAME})
 
 # Optional overrides; defaults live in app_config.h.
-foreach(flag APP_TELEMETRY_ENABLE APP_WHEEL_ENABLE APP_RC_ENABLE_DEFAULT APP_CHASSIS_IGNORE_LEGS)
+foreach(flag APP_UART_BENCH_ENABLE APP_TELEMETRY_ENABLE APP_WHEEL_ENABLE APP_RC_ENABLE_DEFAULT APP_CHASSIS_IGNORE_LEGS)
     if(DEFINED ${flag})
         if(NOT "${${flag}}" MATCHES "^[01]$")
             message(FATAL_ERROR "${flag} must be 0 or 1")
@@ -47,6 +47,18 @@ foreach(flag APP_TELEMETRY_ENABLE APP_WHEEL_ENABLE APP_RC_ENABLE_DEFAULT APP_CHA
         target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE "${flag}=${${flag}}")
     endif()
 endforeach()
+
+if(DEFINED APP_UART_BENCH_RATE)
+    if(NOT APP_UART_BENCH_RATE MATCHES "^(0|60000|100000)$")
+        message(FATAL_ERROR "APP_UART_BENCH_RATE must be 0, 60000 or 100000")
+    endif()
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE APP_UART_BENCH_RATE=${APP_UART_BENCH_RATE})
+endif()
+# HAL_UART_Transmit_DMA arms DMA before enabling UART requests. The UART7 BSP
+# uses that point to remove HTIE safely even for a single remaining byte.
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "LINKER:--wrap=HAL_DMA_Start_IT")
+set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
+             "${CMAKE_SOURCE_DIR}/STM32H723XG_FLASH.ld")
 
 # Resolve the source graph using the same definition/flag order as the C compiler.
 set(app_config "${CMAKE_CURRENT_SOURCE_DIR}/USER_FILE/App/app_config.h")
@@ -87,6 +99,9 @@ set(USER_SOURCES
     USER_FILE/Bsp/bsp_dwt.c
     USER_FILE/Bsp/bsp_imu.c
     USER_FILE/Bsp/bsp_tim.c
+    USER_FILE/Bsp/bsp_uart.c
+    USER_FILE/Bsp/bsp_uart_callbacks.c
+    USER_FILE/App/app_uart_bench.c
     USER_FILE/Bsp/bsp_sbus.c
     USER_FILE/App/app_motorSHS.c
     USER_FILE/App/app_motorQZB.c

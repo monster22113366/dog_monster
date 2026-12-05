@@ -99,11 +99,35 @@ void mwSHS_recv(uint8_t bus, const mwSHS_frame_t *frame)
         m->motor_err = data[5] & 1; m->encoder_err = (data[5] >> 1) & 1;
         m->controller_err = (data[5] >> 2) & 1; m->system_err = (data[5] >> 3) & 1;
         m->traj_done = data[5] >> 7; m->life = data[7];
+        ++m->heartbeat_rx_count;
         break;
     /* 错误：B0~B7 整体存为 u64；u32 类型高 4 字节为 0；类型由调用方记录。 */
     case MWSHS_CMD_ERROR: memcpy(&m->error, data, 8); break;
-    /* 编码器：转子侧位置 turns、速度 turns/s。 */
-    case MWSHS_CMD_ENCODER: read_pair(&m->pos, &m->vel, data); break;
+    /* Only a drive TxSdo reply may publish an endpoint value. */
+    case MWSHS_CMD_TXSDO: {
+        if (data[0] != 0u) return;
+        const uint16_t ep = data[1] | ((uint16_t)data[2] << 8);
+        if (ep >= MWSHS_EP_HW_MAJOR && ep <= MWSHS_EP_FW_UNRELEASED) {
+            m->version_endpoint = ep;
+            m->version_value = data[4]; /* All seven version fields are uint8. */
+            ++m->version_rx_count;
+        } else if (ep == MWSHS_EP_ENCODER_READY) {
+            m->encoder_ready = data[4] == 1u;
+            ++m->ready_rx_count;
+        } else if (ep == MWSHS_EP_ROTOR_POS) {
+            memcpy(&m->rotor_pos, data + 4, sizeof(m->rotor_pos));
+            ++m->rotor_pos_rx_count;
+        } else if (ep == MWSHS_EP_ROTOR_VEL) {
+            memcpy(&m->rotor_vel, data + 4, sizeof(m->rotor_vel));
+            ++m->rotor_vel_rx_count;
+        } else return;
+        break;
+    }
+    /* Raw 0x009 estimates, independent of the tagged endpoint cache. */
+    case MWSHS_CMD_ENCODER:
+        read_pair(&m->pos, &m->vel, data);
+        ++m->encoder_rx_count;
+        break;
     /* 编码器计数：多圈、单圈，均为 i32 counts。 */
     case MWSHS_CMD_COUNT: read_pair(&m->shadow_count, &m->count_in_cpr, data); break;
     /* 电流：设定值、实测值，单位 A。 */

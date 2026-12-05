@@ -1,16 +1,13 @@
 /*
  * 本文件属于 Bsp 硬件层，定义 UART5 SBUS 接收接口和接收统计。
  * 依赖 STM32 HAL、CubeMX 生成的 huart5；上层通过 bsp_sbus_read 取得完整帧。
- * DMA 缓冲固定放在 D2 SRAM1，避开 DMA1 无法访问的 DTCM；实现见 bsp_sbus.c。
+ * DMA 缓冲由链接器分配在 D2 SRAM1，避开 DMA1 无法访问的 DTCM；实现见 bsp_sbus.c。
  */
 #ifndef BSP_SBUS_H
 #define BSP_SBUS_H
 
 #include <stdint.h>
 
-#ifndef BSP_SBUS_DMA_ADDR
-#define BSP_SBUS_DMA_ADDR 0x30000000u
-#endif
 #ifndef BSP_SBUS_DMA_LEN
 #define BSP_SBUS_DMA_LEN 32u
 #endif

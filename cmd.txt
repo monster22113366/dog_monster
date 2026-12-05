@@ -7,3 +7,9 @@ ninja
 
 //工程主目录进行烧录(或者用ozone直接烧录)
 openocd -f ./openocd.cfg
+
+
+ cmake --build --preset Debug
+ openocd-rosys -f openocd.cfg
+python3 tools/telemetry/capture.py --name test3
+pkill -9 -i -x ozone

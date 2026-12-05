@@ -18,6 +18,14 @@
             }
         },
         {
+            "name": "UARTBench",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "APP_UART_BENCH_ENABLE": "1",
+                "APP_TELEMETRY_ENABLE": "0"
+            }
+        },
+        {
             "name": "RelWithDebInfo",
             "inherits": "default",
             "cacheVariables": {
@@ -43,6 +51,10 @@
         {
             "name": "Debug",
             "configurePreset": "Debug"
+        },
+        {
+            "name": "UARTBench",
+            "configurePreset": "UARTBench"
         },
         {
             "name": "RelWithDebInfo",

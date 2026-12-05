@@ -23,7 +23,7 @@ cmake --build build/wheel
 python3 tools/telemetry/capture.py --name wheel_test --elf build/wheel/dog_test.elf
 ```
 
-采集工具启动独立的 OpenOCD 0.12.0，通过 usb_bulk、1800 kHz SWD、10 ms RTT 轮询连接 Up 0，默认仅监听 127.0.0.1:9090。采集子进程关闭 GDB、Telnet 和 Tcl 服务。已有 OpenOCD 或 RTT 端口被占用时，错误原因写入实验目录。工具使用 Python 标准库，实时采集需要 `openocd` 和 `arm-none-eabi-nm` 在 PATH 中。可通过 `--help` 查看端口、探头、超时和输出目录选项。
+采集工具启动独立的 OpenOCD，通过 usb_bulk、请求 20 MHz SWD、10 ms RTT 轮询连接 Up 0，默认仅监听 127.0.0.1:9090。采集子进程关闭 GDB、Telnet 和 Tcl 服务。已有 OpenOCD 或 RTT 端口被占用时，错误原因写入实验目录。工具使用 Python 标准库，实时采集需要 `openocd` 和 `arm-none-eabi-nm` 在 PATH 中。本机优化版使用 `export ROSYS_OPENOCD="$HOME/Projects/swd-performance-lab/bin/openocd-rosys"` 选择，也可通过 `--openocd` 指定。默认按 ROSYS_OPENOCD、PATH 中的 openocd-rosys、本机台架 ~/Projects/swd-performance-lab/bin/openocd-rosys、PATH 中的 openocd 顺序选择。普通 openocd 仍可显式选择。台架优化版使用设备报告的 8 包窗口、32 KiB RTT 读取块，并校验 STA 序列号。通过 `--swd-khz`、`--poll-ms` 可覆盖请求值，两者均写入实验元数据。
 
 按 Ctrl+C，程序短暂收尾接收、关闭服务并生成 `captures/<时间>_<名称>.zip`。包内包含原始字节、实验元数据、有效 schema、OpenOCD 日志、分组 CSV 和质量报告。将该 ZIP 交给分析者，先查看 `summary.md`。历史实验可以单独重解析：
 
@@ -100,7 +100,7 @@ Telemetry 可据此分析控制数据。未来 MCU Profiler 的动态耗时、�
 | Motor QZB | 四轮命令与增益、清错、阶段、故障、反馈、在线状态和通信计数 | 关闭 / 284 B | 50 Hz |
 | Ctrl | TIM6 启动状态、整链与各任务的本拍及最大耗时、超时、拍号、控制时基 | 57 / 65 B | 50 Hz |
 
-上表是默认配置的计算值，总计 39263 / 57363 B/s，不含链路封装和 SWD 轮询开销。SEGGER Up 0 分配 4096 B，环形缓冲可用 4095 B。在机器狗上仍须验证无线持续吞吐、轮询抖动、采样开销和控制超时。
+上表是默认配置的计算值，总计 39263 / 57363 B/s，不含链路封装和 SWD 轮询开销。SEGGER Up 0 在 DTCM 分配 65,536 B，可用 65,535 B。断开动力的静态测试记录保存在 USB-SWD 性能实验目录，实际运动、改变距离和遮挡后的表现待独立验收。
 
 ```bash
 sh tests/wheel/run.sh

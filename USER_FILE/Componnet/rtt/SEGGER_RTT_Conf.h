@@ -32,7 +32,7 @@ Purpose : User configuration file for RTT.
  * Upstream commit 4d8feab3150f86f37a9d323ddc88d6cdf5673072, see LICENSE.md. */
 #define SEGGER_RTT_MAX_NUM_UP_BUFFERS   (1)
 #define SEGGER_RTT_MAX_NUM_DOWN_BUFFERS (1)
-#define BUFFER_SIZE_UP                  (16384)
+#define BUFFER_SIZE_UP                  (65536)
 #define SEGGER_RTT_MODE_DEFAULT         SEGGER_RTT_MODE_NO_BLOCK_SKIP
 
 #endif

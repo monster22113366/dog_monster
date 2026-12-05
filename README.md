@@ -13,9 +13,9 @@
     - 前置环境：cmake，ninja，arm-none-eabi-gcc,openocd
     - 命令：见工程根目录下的cmd.txt，在终端对应目录运行即可
 5. 其它
-    - [app_config.h](USER_FILE/App/app_config.h) 是用户切换硬件功能及安全配置的统一入口。四个开关均可由编译参数覆盖，取值为 0 或 1。
+    - [app_config.h](USER_FILE/App/app_config.h) 是用户切换硬件功能及安全配置的统一入口。布尔开关均可由编译参数覆盖，取值为 0 或 1。
     - `APP_WHEEL_ENABLE=0` 默认纯四足，使用 CAN1/2。`1` 加入底盘、QZB 和 CAN3。
-    - `APP_TELEMETRY_ENABLE=1` 默认启用 RTT 遥测。置 0 后固件仅保留控制自身的 DWT 耗时统计，已有实验仍可离线解析。
+    - `APP_TELEMETRY_ENABLE=1` 默认启用 RTT 遥测。置 0 后仍保留控制自身的 DWT 耗时统计，已有实验仍可离线解析。
     - `APP_RC_ENABLE_DEFAULT=1` 默认使能遥控。`APP_CHASSIS_IGNORE_LEGS=0` 默认启用腿部联锁。仅轮子悬空的台架可将后者置 1。
 6. 遥控器操作
     - 详见USER_FILE\App\app_rc.h,有注释
@@ -27,5 +27,10 @@
         - g_rc.enable
         - 
 
-8. RTT 遥测
+8. ROSys 正式通道采用 USB-SWD + RTT
+    - 默认纯四足负载 39,263 B/s。本机 `python3 tools/telemetry/capture.py --name static_test` 自动选用台架优化版 OpenOCD。
     - 从编译、人工烧录到采集、重解析、打包及离线测试，见 [Telemetry 使用说明](tools/telemetry/README.md)。
+
+9. UART7 独立实验已冻结
+    - 默认固件跳过 UART7 初始化与服务，链接器仅为 SBUS 保留 DMA 接收缓冲。恢复独立 UART 实验使用 `cmake --preset UARTBench && cmake --build --preset UARTBench`，该配置关闭 RTT。重新生成 CubeMX 代码时检查 UART7 初始化调用仍受 `APP_UART_BENCH_ENABLE` 保护。
+    - MCU 发送及 DMA 完成计数正常，TX 对 GND 平均约 2.7 V，TX 到 RXD 导通且已共地。曾单次收到 35,984 B 无有效帧头的数据。STA 以 3.3 V 接入 5 V 输入，VRef 实测约 2.8 V。供电隔离实验待做，故障原因待定。DMA 内存、负载选择、接线、接收命令和 P0–P3 验收见 [UART7 DMA 台架说明](tools/uart_bench/README.md)。

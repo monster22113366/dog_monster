@@ -49,6 +49,9 @@ typedef struct {
     volatile float target;         /* 输入：目标值，单位由 mode 决定；调试器或上层写，状态机读。 */
     volatile app_motorSHS_phase_t phase;    /* 输出：当前应用阶段；状态机写，调试器或上层读。 */
     volatile app_motorSHS_mode_t active_mode; /* 输出：电调当前已配置模式；状态机写，调试器或上层读。 */
+    volatile uint8_t encoder_valid; /* 输出：编码器反馈在有效时间窗内。 */
+    volatile uint8_t profile_verified; /* Current heartbeat session matches supported endpoints. */
+    volatile uint8_t rotor_valid; /* Valid Legs source: fresh tagged estimates before RUN, matched 0x009 in RUN. */
     volatile mwSHS_motor_t fb;        /* 输出：协议层整理的最新反馈；状态机写，调试器或上层读。 */
     volatile app_motorSHS_fault_t fault;    /* 输出：最近故障原因；状态机写，调试器或上层读。 */
 } app_motorSHS_state_t;
@@ -72,5 +75,7 @@ void app_motorSHS_kill_release(void);
  * 说明：由调度器按 APP_MOTORSHS_PERIOD_MS 周期调用，内部通过 HAL_GetTick 获取当前时间；每次调用依次推进全部电机的状态机。失能时先群发急停。
  */
 void app_motorSHS_tick(void);
+/* 零位校准前清除指定电机的看门狗超时故障。 */
+void app_motorSHS_clear_watchdog(uint8_t i);
 void motor_control_test(void);
 #endif

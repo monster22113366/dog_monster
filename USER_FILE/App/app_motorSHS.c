@@ -42,6 +42,10 @@ static const mwSHS_ops_t s_can_ops = { .tx = shs_tx, .lock = shs_lock, .unlock =
 /* 多久没有收到新 CAN 帧就判为离线，单位毫秒。 */
 #define APP_RX_TIMEOUT_MS 200u
 #endif
+#ifndef APP_ENCODER_RX_TIMEOUT_MS
+/* 编码器反馈最大允许年龄，单位毫秒。 */
+#define APP_ENCODER_RX_TIMEOUT_MS 100u
+#endif
 #ifndef APP_CL_TIMEOUT_MS
 /* 等待电调确认闭环或切换空闲的最长时间，单位毫秒。 */
 #define APP_CL_TIMEOUT_MS 500u
@@ -50,10 +54,10 @@ static const mwSHS_ops_t s_can_ops = { .tx = shs_tx, .lock = shs_lock, .unlock =
 /* 电流和母线电压轮询的发送间隔，单位毫秒。 */
 #define APP_FB_PERIOD_MS 20u
 #endif
-#ifndef APP_ENC_DIV
-/* 每几拍查询一次编码器；2 拍 = 4ms。 */
-#define APP_ENC_DIV 2u
-#endif
+/* Tagged estimates arrive every 8 ms in IDLE, raw 0x009 is queried every
+ * 4 ms in RUN. A gap over 20 ms invalidates the pair. The drive heartbeat is normally 100 ms apart. */
+#define SHS_ESTIMATE_TIMEOUT_MS 20u
+#define SHS_HEALTH_TIMEOUT_MS 250u
 #ifndef APP_IDLE_RESEND_MS
 /* 电调空闲状态命令的重发间隔，单位毫秒。 */
 #define APP_IDLE_RESEND_MS 20u
@@ -113,12 +117,25 @@ static uint32_t s_estop_t;  /* 上次群发急停时间，单位毫秒。 */
 static uint8_t s_estop_on;  /* 本次失能是否已群发过。 */
 /* 电机状态机内部上下文；跨 tick 保持，只在本文件内可见。 */
 typedef struct {
+    uint32_t count, ms;
+    uint8_t seen;
+} feedback_age_t;
+
+typedef struct {
     uint32_t last_tick;     /* 上一次执行状态机的时间，单位毫秒。 */
     uint32_t last_rx;       /* 最近收到新反馈帧的时间，单位毫秒。 */
     uint32_t last_fb;       /* 上一次发送反馈查询的时间，单位毫秒。 */
     uint32_t last_idle;     /* 上一次发送停机指令的时间，单位毫秒。 */
+    uint8_t version_index;
+    uint8_t checking_run_origin;
+    uint32_t run_encoder_start, run_pos_start, run_vel_start;
+    uint32_t version_rx_count;
+    feedback_age_t heartbeat, ready, pos, vel;
+    uint32_t last_watchdog_feed; /* 上一次发送看门狗保活指令的时间，单位毫秒。 */
     uint32_t t0;            /* 当前闭环或模式切换等待阶段的起始时间，单位毫秒。 */
     uint32_t rx_count;      /* 上一次观察到的协议层接收帧计数。 */
+    uint32_t encoder_rx_count; /* 上一次观察到的编码器反馈帧计数。 */
+    uint32_t encoder_last_rx;  /* 最近一次编码器反馈到达时间。 */
     uint8_t need_rearm;     /* 必须先让 enable 回到 0，才能接受下一次 enable=1。 */
     uint8_t fb_index;       /* 下一条轮询反馈查询命令在 cmd[] 中的索引。 */
     uint8_t tick_cnt;       /* 本电机已执行的拍数，用于错开编码器查询 */
@@ -210,22 +227,101 @@ static void keep_idle(motor_ctx_t *c, uint8_t b, uint8_t n, uint32_t now, uint8_
         c->last_idle = now;
     }
 }
-/* request_feedback：错开编码器查询，并低频轮询电流和母线电压
- * 参数：c 为电机上下文，b 为总线号，n 为节点号，now 为当前毫秒计时
- * 说明：编码器每 APP_ENC_DIV 拍查询一次，电流和电压每 APP_FB_PERIOD_MS 交替查询。
- * 默认每条总线每拍约 4 力矩帧 + 2 编码器请求 + 2 应答；低频查询和心跳另计。
- */
+/* Counts come only from received frames. Latch expiry even across a full
+ * millisecond-clock wrap during a long disconnection. */
+static int sample_fresh(feedback_age_t *age, uint32_t count, uint32_t now, uint32_t limit) {
+    if (age->count != count) {
+        age->count = count;
+        age->ms = now;
+        age->seen = 1u;
+    } else if ((uint32_t)(now - age->ms) > limit) {
+        age->seen = 0u;
+    }
+    return age->seen;
+}
+
+static const uint8_t supported_version[] = {4, 2, 55, 0, 6, 5, 1};
+
+/* Called even during OFFLINE and ESTOP. An expired heartbeat invalidates
+ * the binding. After a new binding discard all previously cached samples. */
+static int rotor_feedback(motor_ctx_t *c, const mwSHS_motor_t *m, uint32_t now) {
+    if (!sample_fresh(&c->heartbeat, m->heartbeat_rx_count, now, SHS_HEALTH_TIMEOUT_MS)) {
+        c->version_index = 0u;
+        c->version_rx_count = m->version_rx_count;
+        return 0;
+    }
+    if (c->version_index < sizeof(supported_version)) {
+        if (c->version_rx_count != m->version_rx_count &&
+            m->version_endpoint == MWSHS_EP_HW_MAJOR + c->version_index &&
+            m->version_value == supported_version[c->version_index])
+            ++c->version_index;
+        c->version_rx_count = m->version_rx_count;
+        c->pos = (feedback_age_t){.count = m->rotor_pos_rx_count};
+        c->vel = (feedback_age_t){.count = m->rotor_vel_rx_count};
+        c->ready = (feedback_age_t){.count = m->ready_rx_count};
+        return 0;
+    }
+    const int pos = sample_fresh(&c->pos, m->rotor_pos_rx_count, now, SHS_ESTIMATE_TIMEOUT_MS);
+    const int vel = sample_fresh(&c->vel, m->rotor_vel_rx_count, now, SHS_ESTIMATE_TIMEOUT_MS);
+    const int ready = sample_fresh(&c->ready, m->ready_rx_count, now, SHS_HEALTH_TIMEOUT_MS);
+    return pos && vel && ready && m->encoder_ready && !m->encoder_err &&
+           isfinite(m->rotor_pos) && isfinite(m->rotor_vel);
+}
+
+/* Both modes use at most one regular feedback query per two ticks per
+ * node. RUN keeps the original 0x009 request and its paired estimates. */
 static void request_feedback(motor_ctx_t *c, uint8_t b, uint8_t n, uint32_t now) {
     static const uint8_t cmd[] = {MWSHS_CMD_IQ, MWSHS_CMD_BUS};
-    c->tick_cnt++;
-    if (c->tick_cnt % APP_ENC_DIV == 0u)
-        mwSHS_request(b, n, MWSHS_CMD_ENCODER);
+    ++c->tick_cnt;
+    if (c->phase == APP_SHS_PH_RUN) {
+        if (c->tick_cnt % 2u == 0u)
+            mwSHS_request(b, n, MWSHS_CMD_ENCODER);
+    } else if (c->heartbeat.seen) {
+        if (c->version_index < sizeof(supported_version)) {
+            if (c->tick_cnt % 8u == 0u)
+                mwSHS_read_endpoint(b, n, MWSHS_EP_HW_MAJOR + c->version_index);
+        } else {
+            if (c->tick_cnt % 2u == 0u)
+                mwSHS_read_endpoint(b, n, c->tick_cnt % 4u ? MWSHS_EP_ROTOR_POS : MWSHS_EP_ROTOR_VEL);
+            if (c->tick_cnt % 32u == 1u)
+                mwSHS_read_endpoint(b, n, MWSHS_EP_ENCODER_READY);
+        }
+    }
     if ((uint32_t)(now - c->last_fb) >= APP_FB_PERIOD_MS) {
         mwSHS_request(b, n, cmd[c->fb_index]);
         c->fb_index ^= 1u;
         c->last_fb = now;
     }
 }
+/* Legs keeps its targets at zero while waiting. Require fresh samples after
+ * the first closed-loop heartbeat before handing the leg reference to 0x009.
+ * Skew allowance uses the configured rotor speed limit and sampling times. */
+static int run_origin_matches(motor_ctx_t *c, const mwSHS_motor_t *m, int tagged_valid) {
+    if (m->state != MWSHS_STATE_CLOSED_LOOP) {
+        c->checking_run_origin = 0u;
+        return 0;
+    }
+    if (!c->checking_run_origin) {
+        c->checking_run_origin = 1u;
+        c->run_encoder_start = m->encoder_rx_count;
+        c->run_pos_start = m->rotor_pos_rx_count;
+        c->run_vel_start = m->rotor_vel_rx_count;
+        return 0;
+    }
+    if (m->axis_error || !tagged_valid || m->encoder_rx_count == c->run_encoder_start ||
+        m->rotor_pos_rx_count == c->run_pos_start || m->rotor_vel_rx_count == c->run_vel_start ||
+        (uint32_t)(c->last_tick - c->encoder_last_rx) > SHS_ESTIMATE_TIMEOUT_MS ||
+        !isfinite(m->pos) || !isfinite(m->vel))
+        return 0;
+    uint32_t pos_age = c->last_tick - c->pos.ms;
+    uint32_t raw_age = c->last_tick - c->encoder_last_rx;
+    uint32_t skew = pos_age > raw_age ? pos_age - raw_age : raw_age - pos_age;
+    /* Two samples can be observed in adjacent 2 ms snapshots. 0.002 turn
+     * covers stationary estimate noise observed on these eight drives. */
+    float tolerance = 0.002f + APP_VEL_LIMIT * (skew + APP_MOTORSHS_PERIOD_MS) * 0.001f;
+    return fabsf(m->pos - m->rotor_pos) <= tolerance;
+}
+
 /* enter_fault：锁存故障并请求电调空闲
  * 参数：c 为电机上下文，fault 为故障原因，b 为总线号，n 为节点号
  * 说明：故障后停止发送运动目标并要求 enable 先回零；回零后回到 IDLE，重新置位 enable 才会再次配置，成功进入 RUN 时清除故障。
@@ -287,7 +383,7 @@ void app_motorSHS_kill_release(void) {
    *   OFFLINE           近期收到帧                                IDLE（需要重新使能）
    *   IDLE              enable 先为 0 再为 1，且 mode 允许，且本拍配置名额未被占用   CONFIG → 同一拍进入 WAIT_CL
    *   IDLE              同上但 mode 非法                            FAULT(BAD_MODE)
-   *   WAIT_CL           心跳 state==8                              RUN
+   *   WAIT_CL           心跳 state==8 且新鲜位置基准吻合                              RUN
    *   WAIT_CL           enable=0                                   IDLE
    *   WAIT_CL           超时                                       FAULT(CL_TIMEOUT)
    *   RUN               enable=0                                   IDLE
@@ -303,6 +399,21 @@ void app_motorSHS_kill_release(void) {
    *   IDLE 和 FAULT 期间，只要电机没回到空闲，每 20ms 重发一次停机指令。
    *   这样可防止单帧丢失后电机继续执行最后一条指令，速度模式尤其会持续转动。
    */
+/* 仅在失能状态下清除轴级看门狗超时故障。 */
+void app_motorSHS_clear_watchdog(uint8_t i) {
+    if (i >= APP_MOTORSHS_NUM || g_motorSHS_kill)
+        return;
+
+    if (g_motorSHS[i].enable ||
+        g_motorSHS[i].phase != APP_SHS_PH_IDLE ||
+        g_motorSHS[i].fb.state != MWSHS_STATE_IDLE ||
+        g_motorSHS[i].fb.axis_error != 0x800u)
+        return;
+
+    feed_watchdog(motors[i].bus, motors[i].node);
+    mwSHS_clear_errors(motors[i].bus, motors[i].node);
+}
+
 static void motor_step(motor_ctx_t *c, volatile app_motorSHS_state_t *a, const motor_t *mt, uint32_t now,
                        uint8_t *cfg_slot) {
     uint8_t b = mt->bus, n = mt->node;
@@ -320,6 +431,16 @@ static void motor_step(motor_ctx_t *c, volatile app_motorSHS_state_t *a, const m
         c->rx_count = m.rx_count;
         c->last_rx = now;
     }
+    if (m.encoder_rx_count != c->encoder_rx_count) {
+        c->encoder_rx_count = m.encoder_rx_count;
+        c->encoder_last_rx = now;
+    }
+    a->encoder_valid = m.encoder_rx_count != 0u &&
+        (uint32_t)(now - c->encoder_last_rx) <= APP_ENCODER_RX_TIMEOUT_MS;
+
+    const int tagged_valid = rotor_feedback(c, &m, now);
+    if (c->phase != APP_SHS_PH_WAIT_CL) c->checking_run_origin = 0u;
+
     if (g_motorSHS_kill) {
         c->phase = APP_SHS_PH_FAULT;
         c->fault = APP_SHS_FAULT_KILLED;
@@ -342,8 +463,13 @@ static void motor_step(motor_ctx_t *c, volatile app_motorSHS_state_t *a, const m
     request_feedback(c, b, n, now);
     switch (c->phase) {
     case APP_SHS_PH_IDLE:
-        /* 保持电调空闲；必须先观察到 enable=0，才能接受新的 enable=1 请求。 */
+        /* 保持电调空闲，并周期性发送零力矩指令维持轴级看门狗。 */
         keep_idle(c, b, n, now, m.state);
+
+        if ((uint32_t)(now - c->last_watchdog_feed) >= APP_IDLE_RESEND_MS) {
+            feed_watchdog(b, n);
+            c->last_watchdog_feed = now;
+        }
         if (!enable) {
             c->need_rearm = 0u;
             break;
@@ -373,7 +499,7 @@ static void motor_step(motor_ctx_t *c, volatile app_motorSHS_state_t *a, const m
         }
         /* 闭环确认（心跳）到达之前持续喂狗，防止在 RUN 开始发运动指令前超时。 */
         feed_watchdog(b, n);
-        if (m.state == MWSHS_STATE_CLOSED_LOOP) {
+        if (run_origin_matches(c, &m, tagged_valid)) {
             if (c->active_mode == APP_SHS_MODE_POS)
                 /* 位置模式从反馈位置起步，避免使能时跳向上次目标。 */
                 a->target = m.pos;
@@ -447,6 +573,13 @@ static void motor_step(motor_ctx_t *c, volatile app_motorSHS_state_t *a, const m
         break;
     }
 finish:
+    a->profile_verified = c->heartbeat.seen && c->version_index == sizeof(supported_version);
+    a->rotor_valid = c->phase == APP_SHS_PH_RUN
+        ? a->profile_verified &&
+          m.state == MWSHS_STATE_CLOSED_LOOP && !m.encoder_err &&
+          (uint32_t)(now - c->encoder_last_rx) <= SHS_ESTIMATE_TIMEOUT_MS &&
+          isfinite(m.pos) && isfinite(m.vel)
+        : tagged_valid;
     a->phase = c->phase;
     a->active_mode = c->active_mode;
     a->fault = c->fault;

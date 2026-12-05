@@ -9,6 +9,17 @@
 #ifndef APP_TELEMETRY_ENABLE
 #define APP_TELEMETRY_ENABLE 1u
 #endif
+/* Independent UART7 link test; rate counts complete wire bytes, 0 = saturation. */
+#ifndef APP_UART_BENCH_ENABLE
+#define APP_UART_BENCH_ENABLE 0u
+#endif
+#ifndef APP_UART_BENCH_RATE
+#define APP_UART_BENCH_RATE 60000u
+#endif
+_Static_assert(APP_UART_BENCH_ENABLE == 0 || APP_UART_BENCH_ENABLE == 1, "invalid APP_UART_BENCH_ENABLE");
+_Static_assert(APP_UART_BENCH_RATE == 0 || APP_UART_BENCH_RATE == 60000 ||
+               APP_UART_BENCH_RATE == 100000, "invalid APP_UART_BENCH_RATE");
+
 #ifndef APP_RC_ENABLE_DEFAULT
 #define APP_RC_ENABLE_DEFAULT 1u
 #endif

@@ -61,7 +61,13 @@ class Pipeline(unittest.TestCase):
         tools = cls.src/'tools/telemetry'
         tools.mkdir(parents=True)
         cls.cfg = tools/'telemetry_config.json'
-        cls.cfg.write_bytes((TOOLS/cls.cfg.name).read_bytes())
+        config = json.loads((TOOLS/cls.cfg.name).read_bytes())
+        # The native golden frame uses IMU at 50 Hz; wheel tests exercise
+        # both wheel groups. Bench profiles can disable these groups.
+        for group in config['groups']:
+            if group['name'] in ('imu', 'chassis', 'motor_qzb'):
+                group.update(enabled=True, hz=50)
+        cls.cfg.write_text(json.dumps(config))
         for module in ('generate.py', 'protocol.py'):
             (tools/module).symlink_to(TOOLS/module)
         cls.builds = []
@@ -425,6 +431,8 @@ import os, socket, sys, time
 from pathlib import Path
 for server in ("gdb_port", "telnet_port", "tcl_port"):
     assert server + " disabled" in sys.argv
+assert "set SWD_KHZ 3600" in sys.argv
+assert "set RTT_POLL_MS 20" in sys.argv
 d = Path(__file__).parent
 (d/'pid').write_text(str(os.getpid()))
 with socket.socket() as srv:
@@ -442,7 +450,7 @@ with socket.socket() as srv:
 ''')
                 fake.chmod(0o755)
                 proc = subprocess.Popen([sys.executable,TOOLS/'capture.py','--name','offline','--elf',self.elf,
-                    '--openocd',fake,'--output',tmp/'captures','--port',str(port),'--timeout','3'],
+                    '--openocd',fake,'--swd-khz','3600','--poll-ms','20','--output',tmp/'captures','--port',str(port),'--timeout','3'],
                     stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,TEST_PORT=str(port),TEST_STOP=stop))
                 try:
                     if stop in ('interrupt','analysis_failure'):
@@ -477,6 +485,7 @@ with socket.socket() as srv:
                 self.assertEqual(meta['valid_start_offset'],len(pre))
                 self.assertEqual((folder/'raw.bin').read_bytes(),stream)
                 self.assertFalse((folder/'data/motor_qzb.csv').exists())
+                self.assertEqual((meta['swd_khz'],meta['poll_ms'],meta['physical_swd_hz']), (3600,20,None))
                 self.assertEqual(meta['quality']['prestart_frames'],1)
                 self.assertEqual(meta['groups_observed']['imu']['gaps'],1)
                 self.assertEqual(meta['groups_observed']['imu']['rtt_drop_delta'],2)
@@ -492,8 +501,11 @@ with socket.socket() as srv:
 
     def test_startup_failure(self):
         with tempfile.TemporaryDirectory() as temp:
+            with socket.socket() as port_probe:
+                port_probe.bind(('127.0.0.1',0))
+                port = port_probe.getsockname()[1]
             result = subprocess.run([sys.executable,TOOLS/'capture.py','--name','failed','--elf',self.elf,
-                '--openocd','/bin/false','--output',temp],capture_output=True)
+                '--openocd','/bin/false','--output',temp,'--port',str(port)],capture_output=True)
             self.assertEqual(result.returncode,1)
             folder, = [p for p in Path(temp).iterdir() if p.is_dir()]
             meta = json.loads((folder/'metadata.json').read_text())
