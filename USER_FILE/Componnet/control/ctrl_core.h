@@ -43,7 +43,7 @@ enum { CTRL_PARAM_CALIBRATED=1u, CTRL_PARAM_FLAT_GROUND=2u };
 enum { CTRL_REASON_TIME=1u, CTRL_REASON_SENSOR=2u, CTRL_REASON_MODE=4u,
        CTRL_REASON_SUPPORT=8u, CTRL_REASON_QP=16u, CTRL_REASON_SWING=32u,
        CTRL_REASON_CAPACITY=64u, CTRL_REASON_SEARCH=128u, CTRL_REASON_STOP=256u,
-       CTRL_REASON_PARAMETERS=512u, CTRL_REASON_LIFTOFF=1024u };
+       CTRL_REASON_PARAMETERS=512u, CTRL_REASON_LIFTOFF=1024u, CTRL_REASON_RECOVERY=2048u };
 enum { CTRL_EVIDENCE_IQ_PROXY=1u, CTRL_EVIDENCE_TORQUE=2u };
 enum { CTRL_CONTACT_TOUCH=1u<<0, CTRL_CONTACT_LOAD=1u<<1, CTRL_CONTACT_STATIC=1u<<2 };
 enum { CTRL_TIME_ENTRY_VALID=1u<<0, CTRL_TIME_DT_VALID=1u<<1,
@@ -182,6 +182,7 @@ typedef struct {
     ctrl_real_t phase01[CTRL_NLEG], cadence_hz, duty01, step_length_m, swing_height_m;
     CtrlSwingRef swing[CTRL_NLEG];
     uint32_t liftoff_block_bits;
+    uint8_t preparation_blocks; /* schedule, entry, observation, load, force LP, speed, pitch */
     ctrl_real_t candidate[5], active_placement_m, motion_pressure;
     uint8_t adaptation_valid, liftoff_admitted;
 } CtrlGaitPlan;
@@ -245,11 +246,23 @@ typedef struct {
     uint32_t evidence_max_us, iq_max_us, touch_debounce_us, load_debounce_us, static_debounce_us;
 } CtrlContactConfig;
 
+enum { CTRL_ADAPT_TIMING=1, CTRL_ADAPT_PLACEMENT=2, CTRL_ADAPT_CLEARANCE=4,
+       CTRL_ADAPT_ALL=7 };
+
 typedef struct {
     ctrl_real_t cadence_lo_hz, cadence_hi_hz, duty_lo01, duty_hi01;
     ctrl_real_t step_max_m, swing_height_lo_m, swing_height_hi_m, search_drop_max_m;
     ctrl_real_t speed_max_m_s, speed_slew_m_s2;
     uint32_t unload_us, load_us, search_max_us;
+    /* Parameters common to the executor and the fixed policy baseline. */
+    ctrl_real_t fixed_cadence_hz, fixed_duty01, fixed_lift_m;
+    ctrl_real_t stride_time_s, placement_bias_m, placement_feedback_s, retreat_placement_limit_m;
+    uint8_t adapt_mask;
+    ctrl_real_t flight_drop_m, transfer_shear_n, swing_kp_nm_per_rad, swing_kd_nm_s_per_rad;
+    ctrl_real_t trot_forward_max_m_s, trot_reverse_max_m_s, trot_yaw_max_rad_s;
+    ctrl_real_t trot_forward_kd_n_s_per_m, trot_center_kp_n_per_m;
+    ctrl_real_t trot_low_speed_feed_n, adapt_speed_scale_m_s, trot_support_relief_n;
+    ctrl_real_t trot_pitch_kp_nm_per_rad, trot_pitch_kd_nm_s_per_rad, trot_yaw_kd_nm_s_per_rad;
 } CtrlGaitConfig;
 
 typedef struct {
@@ -267,10 +280,18 @@ typedef struct {
     ctrl_real_t wrench_weight_diag[CTRL_NWRENCH], wrench_scale[CTRL_NWRENCH];
     ctrl_real_t qp_force_penalty, qp_delta_penalty, dls_lambda_m_per_rad;
     uint32_t max_motor_age_us, max_imu_age_us, max_rc_age_us, max_guard_age_us, max_tick_gap_us;
-    ctrl_real_t support_fz_error_n, support_roll_pitch_error_nm, capacity_reserve01;
-    uint32_t fallback_us, degrade_exit_us, passive_lower_us;
+    ctrl_real_t support_fz_error_n, support_roll_pitch_error_nm;
+    uint32_t fallback_us, degrade_exit_us, passive_lower_us, lower_height_ramp_us;
     uint32_t prepare_us, rise_min_us, transfer_us, load_wait_us;
     ctrl_real_t rise_height_min_m, rise_height_max_m;
+    /* A zero proportional gain selects the base feedback gains for that
+     * axis/phase. A zero center gain disables the footprint correction. */
+    ctrl_real_t rise_kp_nm_per_rad, rise_kd_nm_s_per_rad;
+    ctrl_real_t lower_kp_nm_per_rad, lower_kd_nm_s_per_rad;
+    ctrl_real_t lower_height_m, lower_transfer_q_rad[2], lower_rest_q_rad[2];
+    ctrl_real_t stand_center_kp_n_per_m;
+    ctrl_real_t stand_height_kp_n_per_m, stand_height_kd_n_s_per_m;
+    ctrl_real_t stand_roll_kp_nm_per_rad, stand_roll_kd_nm_s_per_rad;
     uint32_t phys_parameter_valid_bits, parameter_version; /* document provenance; no uncalibrated actuation */
 } CtrlConfig;
 
@@ -285,23 +306,26 @@ typedef struct {
     CtrlSupportHistory prev_support, pending_support;
     ctrl_real_t pending_tau[CTRL_NAXIS];
     ctrl_real_t posture_from[CTRL_NAXIS], posture_to[CTRL_NAXIS], posture_dq[CTRL_NAXIS];
+    ctrl_real_t lower_start_height_m;
     ctrl_time_us_t posture_since_us;
     uint32_t posture_duration_us;
     uint8_t stage, load_started;
-    ctrl_time_us_t load_since_us;
+    ctrl_time_us_t load_since_us, loaded_obs_us[CTRL_NLEG], touchdown_us[CTRL_NLEG];
     uint8_t load_samples[CTRL_NLEG], contact_source[CTRL_NLEG];
     ctrl_time_us_t contact_last_us[CTRL_NLEG];
     ctrl_real_t contact_normal[CTRL_NLEG];
-    ctrl_time_us_t phase_entry_us[CTRL_NLEG], velocity_support_us;
+    ctrl_time_us_t phase_entry_us[CTRL_NLEG], velocity_support_us, height_support_us;
     ctrl_real_t swing_start_l_xz_m[CTRL_NLEG][2], swing_goal_l_xz_m[CTRL_NLEG][2];
-    ctrl_real_t swing_start_v_l_xz_m_s[CTRL_NLEG][2];
+    ctrl_real_t swing_start_v_l_xz_m_s[CTRL_NLEG][2], landing_probe_m[CTRL_NLEG];
     ctrl_real_t velocity_filter_w_m_s[3], relative_position_w_m[3], yaw_relative_rad;
     ctrl_time_us_t adapt_us;
+    uint64_t last_liftoff_us;
+    ctrl_real_t measured_half_period_s;
     ctrl_real_t adaptation[5], motion_pressure, contact_pressure, terrain_adjust_m, active_placement_m;
     uint8_t adaptation_ready, adaptation_initialized;
-    uint64_t swing_not_before_us;
+    uint64_t swing_not_before_us, gait_settle_since_us;
     ctrl_real_t active_gait_param[4]; /* cadence_hz,duty01,step_length_m,swing_height_m */
-    ctrl_time_us_t last_us, failure_since_us, last_approved_us, stop_since_us;
+    ctrl_time_us_t last_us, failure_since_us, last_approved_us, stop_since_us, support_deficit_since_us;
     ctrl_time_us_t contact_update_us[CTRL_NLEG], static_since_us[CTRL_NLEG];
     uint32_t contact_sequences[CTRL_NLEG][2], retired_velocity_seq[CTRL_NAXIS];
     uint8_t retired_velocity_source[CTRL_NAXIS], retired_velocity_mask;
@@ -326,7 +350,7 @@ typedef struct {
     CtrlQpSolveResult trial;
     CtrlSupportOutput support;
     ctrl_real_t weighted_residual;
-    ctrl_real_t posture_tau[CTRL_NAXIS], support_blend;
+    ctrl_real_t posture_tau[CTRL_NAXIS], support_blend, height_ref_used_m;
     uint8_t posture_active, wrench_within_tolerance;
     uint32_t stage_cycles[5]; /* joints, estimate, gait/guard, assembly, solve */
 } CtrlFrameWorkspace; /* one staging allocation, writer=control tick, overwritten next call */

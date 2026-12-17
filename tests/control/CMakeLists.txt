@@ -49,3 +49,19 @@ target_compile_definitions(next_recheck PRIVATE APP_WHEEL_ENABLE=0)
 target_link_libraries(next_recheck PRIVATE dog_ctrl_next)
 add_test(NAME af_r1_async_velocity COMMAND next_recheck velocity)
 add_test(NAME af_r2_rc_exchange COMMAND next_recheck radio)
+
+add_executable(next_imu_test imu.c
+    ${ROOT}/USER_FILE/App/app_imu.c
+    ${ROOT}/USER_FILE/Componnet/att/att_est.c)
+target_include_directories(next_imu_test PRIVATE ${ROOT}/USER_FILE/App ${ROOT}/USER_FILE/Bsp
+    ${ROOT}/USER_FILE/Componnet/att)
+target_link_libraries(next_imu_test PRIVATE m)
+add_test(NAME imu_sample_timebase COMMAND next_imu_test)
+
+add_executable(next_heading heading.c)
+target_link_libraries(next_heading PRIVATE dog_ctrl_next)
+add_test(NAME heading_wrench_coordinates COMMAND next_heading)
+
+add_executable(next_gait_review gait_review.c)
+target_link_libraries(next_gait_review PRIVATE dog_ctrl_next)
+add_test(NAME gate3_capacity_and_loading_witness COMMAND next_gait_review)

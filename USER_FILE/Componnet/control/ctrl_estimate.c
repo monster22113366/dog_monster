@@ -241,23 +241,44 @@ int ctrl_estimate(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,flo
         if (source==CTRL_EVIDENCE_IQ_PROXY) e->normal_proxy_n=s->contact_normal[l];
         if (s->contact_known[l]) loaded|=(uint8_t)bit;
     }
+    const int moving=s->active_mode==CTRL_MODE_TROT;
+    uint8_t stance=loaded;
+    if (moving)
+        for (unsigned l=0;l<4;++l)
+            if (!s->touchdown_us[l] && (s->leg_phase[l]==CTRL_PHASE_SWING ||
+                                        s->leg_phase[l]==CTRL_PHASE_SEARCH))
+                stance&=(uint8_t)~(1u<<l);
     unsigned count=0;
     uint8_t stationary=0;
     float h=0;
     int conflict=0;
+    float best=INFINITY;
+    uint8_t agreeing=0;
+    const float gate=p->contact.slip_gate_m_s*p->contact.slip_gate_m_s;
     for (unsigned i=0;i<4;++i) for (unsigned j=i+1;j<4;++j) {
-        unsigned mask=(1u<<i)|(1u<<j);
-        if ((quiet&loaded&mask)!=mask) continue;
+        const unsigned mask=(1u<<i)|(1u<<j);
+        if ((quiet&stance&mask)!=mask) continue;
         float delta[3];
         for (unsigned k=0;k<3;++k) delta[k]=candidate[i][k]-candidate[j][k];
-        if (ctrl_dot3(delta,delta)>p->contact.slip_gate_m_s*p->contact.slip_gate_m_s) conflict=1;
+        const float error=ctrl_dot3(delta,delta);
+        if (error>gate) conflict=1;
+        else if (error<best) {
+            best=error;
+            agreeing=(uint8_t)mask;
+        }
     }
+    if (moving && conflict) quiet&=agreeing;
     for (unsigned l=0;l<4;++l) {
         const unsigned bit=1u<<l;
         if (!(usable&bit)) continue;
         CtrlContactEstimate *e=&f->contact[l];
         const float reference=s->estimate_seeded ? s->predicted_height : -min_plane;
-        const int near=fabsf(height[l]-reference)<=p->contact.near_ground_m;
+        const int swinging=moving && (s->leg_phase[l]==CTRL_PHASE_SWING ||
+                                      s->leg_phase[l]==CTRL_PHASE_SEARCH);
+        /* The high clearance band is needed for quiet stance. A departing
+         * foot must clear the smaller kinematic band and lose load. */
+        const float clearance=swinging && !(loaded&bit) ? .006f : p->contact.near_ground_m;
+        const int near=fabsf(height[l]-reference)<=clearance;
         const int early=near && (s->contact_seen_mask&bit) &&
             now-s->contact_last_us[l]<=p->contact.evidence_max_us &&
             s->contact_normal[l]>=p->contact.load_min_n;
@@ -268,7 +289,7 @@ int ctrl_estimate(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,flo
              * cannot start the load ramp until independent pairs debounce. */
             e->confidence[0]=(loaded&bit) ? .9f : early ? .8f : .35f;
             e->obs_us[0]=(early || (loaded&bit)) ? s->contact_last_us[l] : now;
-        } else if (height[l]<reference-p->contact.near_ground_m) {
+        } else if (height[l]<reference-clearance) {
             e->known_bits|=CTRL_CONTACT_TOUCH;
             e->obs_us[0]=now;
         }
@@ -280,13 +301,13 @@ int ctrl_estimate(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,flo
                 e->confidence[1]=0.9f;
             }
         }
-        if (!(loaded&bit)) {
+        if (!(stance&bit)) {
             s->static_since_us[l]=0;
             continue;
         }
         e->known_bits|=CTRL_CONTACT_STATIC;
         e->obs_us[2]=in->motor[2*l].rotor_vel_rad_s.stamp.obs_us;
-        if (conflict || !(quiet&bit)) {
+        if ((!moving && conflict) || !(quiet&bit)) {
             s->static_since_us[l]=0;
             continue;
         }
@@ -297,15 +318,24 @@ int ctrl_estimate(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,flo
         h+=height[l]; ++count;
         stationary|=(uint8_t)bit;
     }
+    correct_velocity(s,in,candidate,stationary);
+    /* During touchdown the kinematic estimates can briefly disagree.
+     * Propagate from the last stance update using sampled specific force. */
+    const uint32_t bridge_us=moving ? 65000 : p->max_imu_age_us;
+    const int velocity=accel && s->velocity_seeded && now-s->velocity_support_us<=bridge_us;
     if (count>=2) {
         s->predicted_height=h/(float)count;
+        s->height_support_us=now;
         s->estimate_seeded=1;
+    } else if (moving && velocity && s->estimate_seeded && now-s->height_support_us<=bridge_us) {
+        s->predicted_height+=dt*ctrl_dot3(b->ground_n_w,s->velocity_filter_w_m_s);
+    }
+    if (count>=2 || (moving && velocity && s->estimate_seeded && now-s->height_support_us<=bridge_us)) {
         b->height_over_support_m=s->predicted_height;
-        b->height_us=now;
+        b->height_us=s->height_support_us;
         b->valid|=CTRL_BODY_HEIGHT;
     }
-    correct_velocity(s,in,candidate,stationary);
-    if (accel && s->velocity_seeded && now-s->velocity_support_us<=p->max_imu_age_us) {
+    if (velocity) {
         b->velocity_us=s->velocity_support_us;
         b->pos_us=now;
         b->valid|=CTRL_BODY_V|CTRL_BODY_POS_REL;

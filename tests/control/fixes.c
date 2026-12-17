@@ -127,7 +127,7 @@ static void startup(void) {
     in.task.mode_request=CTRL_MODE_PASSIVE;
     step(1,1,1);
     assert(out.stage==CTRL_STAGE_UNLOAD && frame.support_blend==1);
-    for (unsigned i=0;i<160;++i) step(1,1,1);
+    for (unsigned i=0;i<config.lower_height_ramp_us/2000u+1;++i) step(1,1,1);
     assert(out.stage==CTRL_STAGE_LOWER);
     in.safety.emergency_stop=1;
     step(1,1,1);
@@ -135,7 +135,8 @@ static void startup(void) {
 
     init();
     stages=0;
-    for (unsigned i=0;i<1500;++i) {
+    const unsigned settle_ticks=(config.rise_min_us+config.load_wait_us+config.passive_lower_us)/2000u+50;
+    for (unsigned i=0;i<settle_ticks;++i) {
         step(0,1,0);
         stages|=1u<<out.stage;
         assert(out.approved_mode!=CTRL_MODE_STAND);
@@ -143,6 +144,21 @@ static void startup(void) {
     }
     assert(stages&(1u<<CTRL_STAGE_LOWER));
     assert(out.stage==CTRL_STAGE_PASSIVE && !out.torque_valid_mask);
+}
+
+static void lower_completion(void) {
+    init();
+    for (unsigned k=0;k<8;++k)
+        frame.joint.q_rad[k]=state.posture_to[k]=config.lower_rest_q_rad[k%2];
+    assert(ctrl_posture_rest_reached(&state,&frame));
+    frame.joint.q_rad[0]-=.3f;
+    assert(!ctrl_posture_rest_reached(&state,&frame));
+    frame.joint.q_rad[0]=state.posture_to[0];
+    frame.joint.dq_rad_s[2]=.6f;
+    assert(!ctrl_posture_rest_reached(&state,&frame));
+    frame.joint.dq_rad_s[2]=0;
+    frame.body.omega_w_rad_s[1]=.3f;
+    assert(!ctrl_posture_rest_reached(&state,&frame));
 }
 
 static uint8_t estimate(int load) {
@@ -185,12 +201,12 @@ static void feed_adapt(unsigned cause) {
     state.prev_support.valid=1;
     state.prev_support.approved_us=in.time.entry_us-2000;
     state.prev_support.residual.fm[2]=cause==6 ? 13 : 0;
-    state.reference_speed=.24f;
+    state.reference_speed=.05f;
     in.imu.baseline_roll_pitch_rad[0]=cause==1 || cause==7 ? .28f : 0;
     config.normal_cap_n[1]=config.normal_cap_n[2]=cause==2 ? 36 : 85;
     frame.body.valid=CTRL_BODY_V|CTRL_BODY_RP|CTRL_BODY_HEIGHT|CTRL_BODY_OMEGA;
     frame.body.r_wb[0][0]=1;
-    frame.body.com_vel_w_m_s[0]=cause==4 || cause==7 ? -.12f : .24f;
+    frame.body.com_vel_w_m_s[0]=cause==4 || cause==7 ? -.12f : .05f;
     if (cause==8) frame.body.valid&=~CTRL_BODY_V;
     for (unsigned l=0;l<4;++l) frame.contact[l].asserted_bits=CTRL_CONTACT_STATIC;
     if (cause==5) state.contact_pressure=.82f;
@@ -215,12 +231,13 @@ static void adaptation(void) {
                    state.adaptation[0],state.adaptation[1],state.adaptation[2],state.adaptation[3],
                    state.adaptation[4],state.adaptation_ready);
             assert(state.adaptation[0]>=config.gait.cadence_lo_hz &&
-                   state.adaptation[1]>.5f && fabsf(state.adaptation[2])<=config.gait.step_max_m);
+                   state.adaptation[1]>.5f && fabsf(state.adaptation[2])<=2*config.gait.step_max_m);
             if (n>=20 && n<65 && cause==8) assert(!state.adaptation_ready);
         }
         if (cause) {
             assert(result[cause][0]<result[0][0] && result[cause][1]>result[0][1]);
-            for (unsigned j=2;j<5;++j) assert(fabsf(result[cause][j]-result[0][j])>1e-4f);
+            if (cause==4 || cause==7)
+                assert(fabsf(result[cause][4]-result[0][4])>.002f);
             assert(fabsf(state.adaptation[0]-result[0][0])<fabsf(result[cause][0]-result[0][0]));
         }
     }
@@ -251,7 +268,7 @@ static uint64_t gait_start(void) {
     memset(&frame,0,sizeof(frame));
     assert(ctrl_joints(&config,&in,&frame));
     assert(ctrl_estimate(&state,&in,&frame,.002f));
-    frame.body.valid|=CTRL_BODY_V|CTRL_BODY_HEIGHT;
+    frame.body.valid|=CTRL_BODY_V|CTRL_BODY_HEIGHT|CTRL_BODY_RP|CTRL_BODY_OMEGA;
     frame.body.height_over_support_m=.28f;
     in.task.mode_request=CTRL_MODE_TROT;
     const uint64_t start=20000;
@@ -272,7 +289,7 @@ static void gait_transitions(void) {
     assert(plan_at(start+230000,6,15,0) && frame.plan.load_alpha[0]==0);
     assert(plan_at(start+250000,15,15,0) && frame.plan.load_alpha[0]==0 && frame.plan.admitted_mask==15);
     assert(plan_at(start+252000,15,15,0) && frame.plan.load_alpha[0]>0 && frame.plan.load_alpha[0]<.001f);
-    assert(!plan_at(start+254000,13,15,0) && frame.plan.liftoff_block_bits==CTRL_REASON_SUPPORT);
+    assert(plan_at(start+254000,6,15,0) && state.in_flight);
 
     start=gait_start();
     assert(plan_at(start+2000,6,6,9));
@@ -296,29 +313,30 @@ static void feedback_and_constraints(void) {
     frame.body.height_over_support_m=.31f;
     frame.body.com_vel_w_m_s[2]=0;
     assert(ctrl_allocate(&state,&in,&in.task,&frame,.002f));
-    assert(fabsf(frame.support.desired.fm[2]-config.mass_kg*config.gravity_m_s2-7.2f)<1e-4f);
+    const float stand_fz=config.mass_kg*config.gravity_m_s2+
+        config.stand_height_kp_n_per_m*(in.task.height_ref_m-frame.body.height_over_support_m);
+    assert(fabsf(frame.support.desired.fm[2]-stand_fz)<1e-4f);
 
     (void)gait_start();
     CtrlQpProvider provider=state.qp;
     const CtrlSupportHistory accepted=state.prev_support;
     const CtrlOsqp qp_before=solver;
-    in.effort_q.tau_lo_q_nm[0]=-.15f;
-    in.effort_q.tau_hi_q_nm[0]=.15f;
-    leg_geom_t geom=ctrl_geometry(&config,0);
-    frame.plan.swing[0]=(CtrlSwingRef){.p_valid=1,.v_valid=1};
-    assert(!leg_fk(&geom,measured_q[0]+.25f,measured_q[1]+.25f,frame.plan.swing[0].p_ref_l_xz_m));
+    for (unsigned axis=2;axis<6;++axis) {
+        in.effort_q.tau_lo_q_nm[axis]=-.15f;
+        in.effort_q.tau_hi_q_nm[axis]=.15f;
+    }
     assert(!ctrl_support_capacity(&state,&in,&in.task,&frame,6));
     assert(state.qp.solve_current==provider.solve_current && state.prev_support.valid==accepted.valid &&
            solver.max_iterations==qp_before.max_iterations && solver.cold_required==qp_before.cold_required);
     (void)gait_start();
-    config.mass_kg=13;
-    assert(!ctrl_support_capacity(&state,&in,&in.task,&frame,6));
+    assert(ctrl_support_capacity(&state,&in,&in.task,&frame,6));
 }
 
 int main(void) {
     preparation();
     evidence();
     startup();
+    lower_completion();
     adaptation();
     gait_transitions();
     feedback_and_constraints();

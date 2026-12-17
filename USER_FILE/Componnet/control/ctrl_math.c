@@ -20,6 +20,17 @@ int ctrl_config_valid(const CtrlConfig *p) {
         !ctrl_finite(p->com_from_b_m,3) || !ctrl_finite(p->kp_lin_n_per_m,3) ||
         !ctrl_finite(p->kd_lin_n_s_per_m,3) || !ctrl_finite(p->kp_rot_nm_per_rad,3) ||
         !ctrl_finite(p->kd_rot_nm_s_per_rad,3)) return 0;
+    const float posture_gains[]={p->rise_kp_nm_per_rad,p->rise_kd_nm_s_per_rad,
+        p->lower_kp_nm_per_rad,p->lower_kd_nm_s_per_rad,
+        p->stand_center_kp_n_per_m,p->stand_height_kp_n_per_m,p->stand_height_kd_n_s_per_m,
+        p->stand_roll_kp_nm_per_rad,p->stand_roll_kd_nm_s_per_rad};
+    for (unsigned j=0;j<sizeof posture_gains/sizeof posture_gains[0];++j)
+        if (!isfinite(posture_gains[j]) || posture_gains[j]<0) return 0;
+    const float rest_spread=p->lower_rest_q_rad[1]-p->lower_rest_q_rad[0];
+    const float transfer_spread=p->lower_transfer_q_rad[1]-p->lower_transfer_q_rad[0];
+    if (!(p->lower_height_ramp_us && p->lower_height_m>0 && p->lower_height_m<=p->rise_height_max_m &&
+          transfer_spread>0 && transfer_spread<3.14159265f && ctrl_finite(p->lower_transfer_q_rad,2) &&
+          rest_spread>0 && rest_spread<3.14159265f && ctrl_finite(p->lower_rest_q_rad,2))) return 0;
     const CtrlGaitConfig *g=&p->gait;
     const CtrlContactConfig *c=&p->contact;
     if (!(isfinite(p->nominal_dt_s) && p->nominal_dt_s<=.01f &&
@@ -32,8 +43,23 @@ int ctrl_config_valid(const CtrlConfig *p) {
           isfinite(g->step_max_m) && g->step_max_m>=0 &&
           isfinite(g->swing_height_hi_m) && g->swing_height_hi_m>=g->swing_height_lo_m &&
           g->swing_height_lo_m>=0 && isfinite(g->search_drop_max_m) && g->search_drop_max_m>=0 &&
+          !(g->adapt_mask&~CTRL_ADAPT_ALL) &&
+          (g->fixed_cadence_hz>0 && g->fixed_duty01>.5f &&
+            (1-g->fixed_duty01)/g->fixed_cadence_hz>=.16f &&
+            g->fixed_lift_m>0 && g->flight_drop_m>0 && isfinite(g->transfer_shear_n) && g->transfer_shear_n>0 &&
+            g->swing_kp_nm_per_rad>0 && g->swing_kd_nm_s_per_rad>=0 &&
+            g->trot_forward_max_m_s>0 && g->trot_forward_max_m_s<=g->speed_max_m_s &&
+            g->trot_reverse_max_m_s>0 && g->trot_reverse_max_m_s<=g->speed_max_m_s &&
+            g->trot_yaw_max_rad_s>0 && g->adapt_speed_scale_m_s>0 &&
+            isfinite(g->adapt_speed_scale_m_s) && g->trot_low_speed_feed_n>=0 &&
+            isfinite(g->trot_low_speed_feed_n) && isfinite(g->trot_support_relief_n) &&
+            g->trot_support_relief_n>=0 && g->trot_support_relief_n<=.20f*p->mass_kg*p->gravity_m_s2 &&
+            g->trot_forward_kd_n_s_per_m>0 && g->trot_center_kp_n_per_m>=0 &&
+            g->trot_pitch_kp_nm_per_rad>0 && g->trot_pitch_kd_nm_s_per_rad>0 &&
+            g->trot_yaw_kd_nm_s_per_rad>0 && g->stride_time_s>0 &&
+            isfinite(g->placement_bias_m) && g->placement_feedback_s>=0 && g->retreat_placement_limit_m>=0 &&
+            g->retreat_placement_limit_m<=g->step_max_m) &&
           g->unload_us && g->load_us && g->search_max_us && p->max_tick_gap_us &&
-          isfinite(p->capacity_reserve01) && p->capacity_reserve01>=0 &&
           isfinite(p->support_fz_error_n) && p->support_fz_error_n>0 &&
           isfinite(p->support_roll_pitch_error_nm) && p->support_roll_pitch_error_nm>0 &&
           p->fallback_us<=p->degrade_exit_us && p->passive_lower_us && p->prepare_us &&

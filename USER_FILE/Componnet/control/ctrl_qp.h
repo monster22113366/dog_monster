@@ -1,6 +1,7 @@
 #ifndef CTRL_QP_H
 #define CTRL_QP_H
 #include "ctrl_core.h"
+enum { CTRL_QP_TICK_ITERATIONS = 240 };
 typedef struct {
     unsigned max_iterations;
     uint8_t cold_required;

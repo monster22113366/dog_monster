@@ -160,7 +160,10 @@ int ctrl_step(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,CtrlTic
         const uint64_t elapsed=now-s->posture_since_us;
         if (!ctrl_posture_ref(s,in,f)) { out->reason_bits=CTRL_REASON_SWING;goto inhibit; }
         if (elapsed>=s->posture_duration_us) {
-            if (s->stage==CTRL_STAGE_LOWER) { out->reason_bits=CTRL_REASON_STOP;goto inhibit; }
+            if (s->stage==CTRL_STAGE_LOWER) {
+                out->reason_bits=ctrl_posture_rest_reached(s,f) ? CTRL_REASON_STOP : CTRL_REASON_SWING;
+                goto inhibit;
+            }
             if (support_ready(f)) {
                 s->stage=CTRL_STAGE_TRANSFER;
                 s->stop_since_us=now;
@@ -173,32 +176,28 @@ int ctrl_step(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,CtrlTic
         return 0;
     }
     CtrlTaskCommand task=in->task;
+    task.yaw_rate_ref_rad_s=ctrl_clamp(task.yaw_rate_ref_rad_s,-p->gait.trot_yaw_max_rad_s,p->gait.trot_yaw_max_rad_s);
     if (s->stage!=CTRL_STAGE_TRANSFER && s->stage!=CTRL_STAGE_UNLOAD &&
-        task.mode_request==CTRL_MODE_PASSIVE && !s->in_flight && !s->unloading) {
+        task.mode_request==CTRL_MODE_PASSIVE && s->active_mode==CTRL_MODE_STAND && !s->in_flight && !s->unloading) {
         if (!support_ready(f)) goto lower;
-        if (!ctrl_posture_begin(s,f,now,0,1)) goto inhibit;
+        s->lower_start_height_m=f->body.height_over_support_m;
         s->stage=CTRL_STAGE_UNLOAD;
         s->stop_since_us=now;
     }
     if (s->stage==CTRL_STAGE_UNLOAD) {
-        if (now-s->stop_since_us>=p->transfer_us || !support_ready(f)) {
-            /* The joint trajectory is already running; keep its same epoch. */
-            s->stage=CTRL_STAGE_LOWER;
-            if (!ctrl_posture_ref(s,in,f)) goto inhibit;
-            out->stage=CTRL_STAGE_LOWER;
-            out->next_action=CTRL_ACTION_NORMAL;
-            out->approved_mode=s->active_mode;
-            out->quality=CTRL_OUTPUT_CANDIDATE;
-            out->torque_valid_mask=UINT8_MAX;
-            memcpy(out->tau_candidate_q_nm,f->posture_tau,sizeof(f->posture_tau));
-            return 0;
-        }
+        const uint32_t ramp_us=p->lower_height_ramp_us;
+        const uint64_t elapsed=now-s->stop_since_us;
+        if (elapsed>=ramp_us || !support_ready(f)) goto lower;
         out->stage=CTRL_STAGE_UNLOAD;
-        if (!ctrl_posture_ref(s,in,f)) goto inhibit;
-        f->support_blend=1-ctrl_smooth((float)(now-s->stop_since_us)/p->transfer_us);
+        f->support_blend=1;
         f->plan.admitted_mask=f->plan.planned_mask=f->plan.trusted_mask=15;
-        for (unsigned i=0;i<4;++i) f->plan.load_alpha[i]=f->support_blend;
+        for (unsigned i=0;i<4;++i) f->plan.load_alpha[i]=1;
+        const float start_height=s->lower_start_height_m;
+        task.height_ref_m=start_height+(fminf(start_height,p->lower_height_m)-start_height)*
+                            ctrl_smooth((float)elapsed/ramp_us);
+        task.height_valid=1;
         task.mode_request=CTRL_MODE_STAND;
+        task.yaw_rate_ref_rad_s=0;
     } else if (s->stage==CTRL_STAGE_TRANSFER) {
         if (!support_ready(f) || task.mode_request==CTRL_MODE_PASSIVE || !in->safety.rc_fresh) goto lower;
         if (!ctrl_posture_ref(s,in,f)) { out->reason_bits=CTRL_REASON_SWING;goto inhibit; }
@@ -218,6 +217,10 @@ int ctrl_step(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,CtrlTic
         if (!planned) {
             out->reason_bits=f->plan.liftoff_block_bits ? f->plan.liftoff_block_bits : CTRL_REASON_SUPPORT;
             goto inhibit;
+        }
+        task.mode_request=s->active_mode;
+        if (task.mode_request==CTRL_MODE_STAND) {
+            task.yaw_rate_ref_rad_s=0;
         }
         s->stage=s->active_mode==CTRL_MODE_TROT ? CTRL_STAGE_TROT : CTRL_STAGE_STAND;
         out->stage=s->stage;
@@ -241,7 +244,19 @@ int ctrl_step(CtrlState *s,const CtrlTickInput *in,CtrlFrameWorkspace *f,CtrlTic
         out->reason_bits=CTRL_REASON_QP;
         goto lower;
     }
-    if (ok && f->wrench_within_tolerance) {
+    if (ok && f->wrench_within_tolerance) s->support_deficit_since_us=0;
+    else if (!s->support_deficit_since_us) s->support_deficit_since_us=now;
+    /* During a weight transfer the best feasible wrench can temporarily
+     * miss the static target. Still require the checked effort domain,
+     * live contacts, and a bounded body state through that interval. */
+    const int bounded_flight=s->stage==CTRL_STAGE_TROT &&
+        now-s->support_deficit_since_us<=160000 &&
+        fabsf(in->imu.baseline_roll_pitch_rad[0])<.16f &&
+        fabsf(in->imu.baseline_roll_pitch_rad[1])<.16f &&
+        fabsf(f->body.com_vel_w_m_s[2])<.27f &&
+        f->support.allocated.fm[2]>.78f*p->mass_kg*p->gravity_m_s2 &&
+        fabsf(f->support.residual.fm[3])<6 && fabsf(f->support.residual.fm[4])<6;
+    if (ok && (f->wrench_within_tolerance || bounded_flight)) {
         s->failing=0;
         s->pending_support=(CtrlSupportHistory){
             .approved_us=now,.decision_tick=in->time.tick_id,.admitted_mask=f->plan.admitted_mask,

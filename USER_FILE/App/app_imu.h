@@ -19,8 +19,8 @@ typedef struct {  /* 调试接口：输入由调试器写，输出由 app_imu �
     volatile float gyro[3];      /* 输出：机体系角速度 rad/s（已减去零偏估计） */
     volatile float gyro_raw[3];  /* 输出：机体系角速度 rad/s（安装旋转后、未减零偏） */
     volatile float acc[3];       /* 输出：机体系比力 m/s² */
-    volatile uint8_t ok;         /* 输出：1 = 最近 APP_IMU_TIMEOUT_MS 内收到有效样本且滤波已初始化 */
-    volatile uint32_t count;     /* 输出：已处理样本数 */
+    volatile uint8_t ok;         /* 输出：1 = 倾角初始化后已预测至少一次，且最近样本未超龄 */
+    volatile uint32_t count;     /* 输出：已处理的新样本数，超龄后重新初始化不清零 */
 } imu_debug_t;
 
 extern volatile imu_debug_t g_imu;
